@@ -435,6 +435,20 @@ No change to signals, weights or bands (ENGINE 1.4).
   exported (Prometheus multiprocess mode).
 
 ### Fixed
+- **The `SessionStart` hook skipped the install on a fresh cloud container.**
+  `.claude/hooks/session-start.sh` decided whether to install the dev/test
+  stack with `import pytest, cats`. `cats` imports from the repository root
+  with no dependency installed and the cloud base image ships `pytest`, so on a
+  cold container the check passed, `pip install -e . -r requirements-dev.txt`
+  never ran, and the hook printed `environment ready` with `structlog` and the
+  rest of `requirements.txt` missing (seen 2026-11-20: `from
+  cats.calibration.evaluate import load_weights_file` raised
+  `ModuleNotFoundError: No module named 'structlog'`). The check now requires
+  the `cats-scoring` distribution, `structlog`, `httpx`, `pytest`, an import of
+  `cats.scoring.weights` and the four linters; the closing line uses the same
+  probe and names what is missing when it fails. The Setup script's post-install
+  check in `docs/cloud_setup.md` had the same blind spot and is tightened too.
+  Tooling only: no score, band or weight changes.
 - **Feed autodiscovery finds feeds listed on an HTML "RSS" page.**
   `cats score corriere.it` failed with `no RSS/Atom feed found`: the homepage
   has no `<link rel="alternate">`, and `/rss` redirects to an `http://` URL

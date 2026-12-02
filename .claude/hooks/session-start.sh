@@ -16,6 +16,29 @@ fi
 
 cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}" || exit 0
 
+# Probe for the dev/test stack. It must only succeed when the stack is really
+# installed, so it does not test `import pytest, cats`: `cats` imports from the
+# repository root with no dependency present (its __init__ pulls in nothing
+# heavy) and the cloud base image already ships pytest, so that check passed on
+# a fresh container and the install below was skipped. Instead it requires:
+#   - the `cats-scoring` distribution, i.e. `pip install -e .` has run;
+#   - runtime deps from requirements.txt, both directly (structlog) and through
+#     a real project module (cats.scoring.weights imports structlog);
+#   - the test tools (pytest, httpx) and the four linters `make lint` runs.
+# Prints the reason on stderr when it fails; costs one interpreter start
+# (well under a second) when everything is in place.
+stack_ready() {
+    python -c '
+from importlib.metadata import version
+
+for dist in ("cats-scoring", "black", "isort", "flake8", "mypy"):
+    version(dist)
+
+import httpx, pytest, structlog  # noqa: E401,F401
+import cats.scoring.weights  # noqa: F401
+'
+}
+
 # Dev/test stack — requirements-dev.txt pulls in requirements.txt (the API
 # deployment deps needed by the integration tests) plus linters and pytest.
 #
@@ -24,9 +47,9 @@ cd "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}" 
 # it to satisfy the version this project resolves to and aborts the *entire*
 # install ("Cannot uninstall PyJWT 2.7.0, RECORD file not found. Hint: The
 # package was installed by debian") — leaving pytest, httpx and pydantic absent.
-# Nothing is reinstalled needlessly: this branch only runs when the stack is
-# missing altogether.
-if ! python -c "import pytest, cats" > /dev/null 2>&1; then
+# Nothing is reinstalled needlessly: this branch only runs when the probe above
+# finds part of the stack missing.
+if ! stack_ready > /dev/null 2>&1; then
     echo "cats session-start: installing dev/test stack..."
     install_log="$(mktemp)"
     if ! python -m pip install -q --ignore-installed PyJWT -e . -r requirements-dev.txt > "$install_log" 2>&1; then
@@ -52,9 +75,10 @@ fi
 # Report what happened, not what was attempted. This line used to be
 # unconditional, so a session whose install had failed was told "environment
 # ready" and only discovered otherwise when lint and tests would not run.
-if python -c "import pytest, cats" > /dev/null 2>&1; then
+if probe_err="$(stack_ready 2>&1 > /dev/null)"; then
     echo "cats session-start: environment ready."
 else
-    echo "cats session-start: environment NOT ready — 'import pytest, cats' still fails, so lint and tests will not run."
+    echo "cats session-start: environment NOT ready — the dev/test stack is incomplete, so lint and tests will not run:"
+    echo "cats session-start:   $(printf '%s\n' "$probe_err" | tail -n 1)"
     echo "cats session-start: retry with 'python -m pip install --ignore-installed PyJWT -e . -r requirements-dev.txt'."
 fi
