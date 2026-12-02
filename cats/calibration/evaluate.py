@@ -508,6 +508,59 @@ def bootstrap_metrics(
     return out
 
 
+def paired_prediction_comparison(
+    labels: Sequence[float],
+    primary_preds: Sequence[float],
+    reference_preds: Sequence[float],
+    *,
+    replicates: int,
+    level: float,
+    seed: int,
+    primary_source: str = "primary",
+    reference_source: str = "reference",
+) -> PairedComparison:
+    """Paired bootstrap of ``metric(primary) − metric(reference)`` for two score vectors.
+
+    Same method as :func:`paired_bootstrap_comparison`, for a reference that is
+    not a weights table (e.g. a rule computed from timestamps alone). Both
+    vectors must be on the reliability axis (higher = more reliable) and aligned
+    row by row with ``labels``. Each replicate applies the *same* resampled
+    indices to both, so the interval is for the difference itself. A replicate
+    where the metric is undefined for either vector is excluded and counted.
+    Measurement only: it never produces or changes a score.
+    """
+    n = len(labels)
+    if len(primary_preds) != n or len(reference_preds) != n:
+        raise ValueError("labels, primary_preds and reference_preds must have the same length")
+    _validate_bootstrap_params(n, replicates, level)
+    draws = _bootstrap_indices(n, replicates, seed)
+    rows: List[MetricDifference] = []
+    for name in UNCERTAINTY_METRICS:
+        fn = _METRIC_FNS[name]
+        diffs: List[float] = []
+        for idx in draws:
+            lab = [labels[i] for i in idx]
+            a = fn([primary_preds[i] for i in idx], lab)
+            b = fn([reference_preds[i] for i in idx], lab)
+            if a is not None and b is not None:
+                diffs.append(a - b)
+        pa, pb = fn(primary_preds, labels), fn(reference_preds, labels)
+        lo, hi = _interval(diffs, level)
+        rows.append(
+            MetricDifference(
+                metric=name,
+                primary=_r(pa),
+                reference=_r(pb),
+                point_difference=_r(pa - pb) if pa is not None and pb is not None else None,
+                lower=_r(lo),
+                upper=_r(hi),
+                defined=len(diffs),
+                excluded=replicates - len(diffs),
+            )
+        )
+    return PairedComparison(primary_weights=primary_source, reference_weights=reference_source, metrics=rows)
+
+
 def paired_bootstrap_comparison(
     samples: Sequence[LabeledSample],
     primary: WeightsByGroup,
@@ -527,35 +580,16 @@ def paired_bootstrap_comparison(
     counted for that metric.
     """
     _validate_bootstrap_params(len(samples), replicates, level)
-    p_preds = predict_scores(samples, primary)
-    r_preds = predict_scores(samples, reference)
-    labels = [s.label for s in samples]
-    draws = _bootstrap_indices(len(samples), replicates, seed)
-    rows: List[MetricDifference] = []
-    for name in UNCERTAINTY_METRICS:
-        fn = _METRIC_FNS[name]
-        diffs: List[float] = []
-        for idx in draws:
-            lab = [labels[i] for i in idx]
-            a = fn([p_preds[i] for i in idx], lab)
-            b = fn([r_preds[i] for i in idx], lab)
-            if a is not None and b is not None:
-                diffs.append(a - b)
-        pa, pb = fn(p_preds, labels), fn(r_preds, labels)
-        lo, hi = _interval(diffs, level)
-        rows.append(
-            MetricDifference(
-                metric=name,
-                primary=_r(pa),
-                reference=_r(pb),
-                point_difference=_r(pa - pb) if pa is not None and pb is not None else None,
-                lower=_r(lo),
-                upper=_r(hi),
-                defined=len(diffs),
-                excluded=replicates - len(diffs),
-            )
-        )
-    return PairedComparison(primary_weights=primary_source, reference_weights=reference_source, metrics=rows)
+    return paired_prediction_comparison(
+        [s.label for s in samples],
+        predict_scores(samples, primary),
+        predict_scores(samples, reference),
+        replicates=replicates,
+        level=level,
+        seed=seed,
+        primary_source=primary_source,
+        reference_source=reference_source,
+    )
 
 
 def main(argv: Optional[List[str]] = None) -> int:

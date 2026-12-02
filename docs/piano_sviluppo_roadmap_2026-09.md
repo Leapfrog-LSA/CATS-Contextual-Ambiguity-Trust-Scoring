@@ -3,8 +3,8 @@
 > Aggiornamento della [roadmap di luglio](piano_sviluppo_roadmap_2026-07.md)
 > allo stato della **v1.7.0 / ENGINE 1.4** (25 settembre 2026), **rivisto il
 > 4 ottobre 2026 alla v1.9.0, il 6 ottobre alla v1.9.1, il 21 ottobre alla
-> v1.10.0, il 12 novembre e il 15 novembre alla v1.11.0** (stesso ENGINE 1.4:
-> nessun segnale, peso o banda cambiato). Le voci già chiuse a luglio non sono ripetute. I numeri vengono dai documenti citati
+> v1.10.0, il 12 novembre e il 15 novembre alla v1.11.0, e il 2 dicembre**
+> (stesso ENGINE 1.4: nessun segnale, peso o banda cambiato). Le voci già chiuse a luglio non sono ripetute. I numeri vengono dai documenti citati
 > accanto a ciascuno; i punteggi CATS restano **ordinali**, non probabilità
 > calibrate (WP 4.1/4.3).
 
@@ -20,7 +20,8 @@ segnali.
   - il server MCP ([`mcp.md`](mcp.md));
   - l'API FastAPI, con audit cifrato, `/explain`, `/contest`, multi-tenant e
     `/metrics` ([`api.md`](api.md)).
-- **Validazione sull'holdout futuro** (53 fonti mai viste in calibrazione,
+- **Validazione sull'holdout futuro** (53 fonti; lo snapshot non è usato in
+  calibrazione, ma le fonti sì: vedi l'aggiornamento di dicembre;
   [`calibration.md`](calibration.md)):
 
   | Metrica | Valore |
@@ -151,6 +152,49 @@ banda cambiato.
 - **Rimandati:** consulenza legale e decisione sui testi già raccolti.
 - **Non si fa:** la correzione della descrizione del repository.
 
+## Aggiornamento di dicembre (2 dicembre): confronto con le baseline
+
+Solo misura: nessun segnale, punteggio, peso o banda cambiato. Numeri e metodo
+in [`baseline_comparison_2026-12.md`](baseline_comparison_2026-12.md); lo
+script è `research/baseline_comparison.py`.
+
+- **Risultato, esplorativo.** Sull'holdout di 53 fonti:
+  - CATS ordina meglio del solo `silence`: concordanza +0,104, intervallo al
+    95% [+0,017, +0,190]. Sullo Spearman la differenza non si distingue da
+    zero.
+  - Una regola di una riga sui soli timestamp, l'età dell'ultimo articolo,
+    eguaglia CATS: concordanza 0,754 contro 0,750. CATS **non è
+    dimostrabilmente migliore** di quella regola.
+  - Dove `silence` vale 0 (42 fonti, 7 inaffidabili) CATS non mette nessuna
+    delle 7 in una fascia bassa.
+  - Togliere `volatility` o `gaming` non cambia la concordanza (−0,001). I
+    pesi calibrati non sono dimostrabilmente migliori di quelli statici
+    (+0,017, [−0,056, +0,086]).
+- **Correzione di una frase ripetuta nei documenti.** Le 53 fonti dell'holdout
+  sono tutte anche nel train, e il 50,3% dei loro messaggi è identico a un
+  messaggio di train (91,5% per le fonti con etichetta 10). "Futuro" vuol dire
+  raccolto dopo, non "fonti mai viste".
+- **Il dato che decide è la coda bassa viva.** Nell'ultimo snapshot nel repo
+  (30 settembre) ci sono 103 fonti e 16 inaffidabili; solo 8 hanno un articolo
+  negli ultimi 14 giorni. Con 8 casi nessun confronto si può decidere: su
+  questa domanda l'esito di gennaio sarà con ogni probabilità "inconcludente",
+  e va scritto prima.
+- **Proposta, non adottata:** cinque requisiti in più per il protocollo di
+  gennaio (confronto obbligatorio con le baseline, stessa finestra per i due
+  bracci, solo fonti con messaggi nuovi, recall sui feed vivi accanto a ogni
+  numero, nessuno snapshot successivo al 30 settembre valutato prima della
+  firma). Sono in [`calibration.md`](calibration.md), sezione *Proposed
+  addition*, con sette decisioni lasciate al maintainer.
+- **Decisioni del maintainer che questo aggiornamento apre:**
+  - adottare o no i requisiti proposti, con margine e soglia minima di fonti
+    inaffidabili vive;
+  - se il vincolo di metà dicembre copre le baseline di sola ricerca (qui sono
+    state trattate come misura, non come segnali);
+  - ampliare la coda bassa prima di gennaio: fonti scelte solo per rating,
+    prima di qualunque punteggio. `data/ratings.csv` oggi non ha righe Low o
+    Very Low, quindi servono nuove ricerche su MBFC;
+  - correggere "fonti mai viste" nei documenti che lo dicono.
+
 ## Fase 1 — breve termine (0–4 settimane): chiudere il lavoro aperto
 
 Legenda: **S** / **M** / **L** = sforzo piccolo / medio / grande.
@@ -211,6 +255,13 @@ Legenda: **S** / **M** / **L** = sforzo piccolo / medio / grande.
   `--not-before` / `--not-after` disattivate di default. Tocca solo il dataset,
   non lo scoring live. Con i dati al 25 settembre il filtro dà 100 fonti con
   almeno 10 messaggi puliti (erano 99 al 13 settembre).
+- [x] Confronto con le baseline (segnali singoli, pesi statici, regole sui
+  soli timestamp), con intervalli appaiati — **M** — 2 dicembre,
+  [`baseline_comparison_2026-12.md`](baseline_comparison_2026-12.md).
+  Esplorativo: l'holdout è già stato usato.
+- [ ] Ampliare la coda bassa viva (fonti inaffidabili che pubblicano ancora)
+  — **L** — umano. È la condizione per decidere il confronto con le regole
+  sui timestamp; oggi sono 8.
 - [ ] Raccogliere almeno 20 etichette umane in `data/human_labels.jsonl`
   (modulo di feedback sul punteggio, redazioni di fact-checking) — **M** —
   dipende dal lancio.
@@ -273,6 +324,10 @@ Legenda: **S** / **M** / **L** = sforzo piccolo / medio / grande.
   - Criterio di uscita: concordanza ≥ 0,78 su un holdout futuro ≥ 100 fonti e
     recall della coda bassa in miglioramento. Se non è soddisfatto, nuovo
     tentativo in primavera.
+  - Nota del 2 dicembre: il criterio può essere soddisfatto senza che CATS
+    batta una regola sui timestamp. La proposta di aggiungere quel confronto
+    al protocollo aspetta la decisione del maintainer (vedi l'aggiornamento di
+    dicembre).
   - **Candidate da valutare (non approvate).** Annotate il 15 novembre 2026,
     con la descrizione controllata sul codice di `main`. Ogni voce è una
     **proposta in attesa di decisione del maintainer**; nessuna ha codice.
@@ -367,8 +422,12 @@ Legenda: **S** / **M** / **L** = sforzo piccolo / medio / grande.
 - **Calibrazione:** la discriminazione dipende da `silence`. Una fonte ostile
   che pubblica a ritmo regolare passa inosservata: oggi 2 fonti inaffidabili su
   3 sfuggono.
-- **Dati:** campione piccolo (53 fonti nell'holdout) ed etichette MBFC
-  sbilanciate verso l'inglese. I numeri sono indicativi, non un'accuratezza
+- **Valore aggiunto non dimostrato:** sull'holdout attuale una regola
+  sull'età dell'ultimo articolo eguaglia CATS, e CATS non segnala nessuna
+  fonte inaffidabile tra quelle che pubblicano con regolarità
+  ([`baseline_comparison_2026-12.md`](baseline_comparison_2026-12.md)).
+- **Dati:** campione piccolo (53 fonti nell'holdout, tutte presenti anche nel
+  train) ed etichette MBFC sbilanciate verso l'inglese. I numeri sono indicativi, non un'accuratezza
   certificata.
 - **Tecnico:** i pesi calibrati presuppongono il backend SBERT. Con
   l'installazione di base (NER) la concordanza scende verso 0,62: chi installa
