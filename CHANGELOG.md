@@ -9,6 +9,37 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Baseline comparison** (`research/baseline_comparison.py`,
+  `docs/baseline_comparison_2026-12.md`). An evaluation-only script that
+  compares the full score with each signal alone, the calibrated table with
+  one signal left out, the static weights, and three rules computed from item
+  timestamps alone (`median_gap`, `newest_age`, `silence_then_cadence`). It
+  reports paired bootstrap intervals (for concordance, Spearman and the AUC
+  of unreliable against the rest), the split of pairs into "silence tied"
+  and "silence differs", the stratum where silence is 0, live feeds, and how
+  much of the holdout snapshot is already in the training snapshots.
+  - **Result, exploratory:** on the 53-source holdout the score beats
+    `silence` alone on concordance (+0.104, 95% interval [+0.017, +0.190]) but
+    not demonstrably on the AUC of unreliable against the rest (+0.066,
+    [−0.019, +0.169]). It is not demonstrably better than ranking by
+    newest-item age (difference −0.003, [−0.159, +0.152]), and puts none of
+    the 7 unreliable sources with silence 0 in a low band.
+  - **Holdout overlap:** all 53 holdout sources are also in train, and 50.3%
+    of the holdout messages are identical to a training message.
+  - **No score changes:** the timestamp rules are comparators. They are not
+    signals, are not in `SIGNAL_NAMES`, and the scoring path does not read
+    them. Scores, bands, weights and `ENGINE_VERSION` are unchanged.
+- **`paired_prediction_comparison`** (`cats/calibration/evaluate.py`): the
+  paired bootstrap for two score vectors, so a reference that is not a weights
+  table can be compared. `paired_bootstrap_comparison` now calls it and returns
+  the same values as before.
+- **Proposed addition to the January 2027 protocol** (`docs/calibration.md`):
+  five requirements and seven open decisions on comparing the shipped table
+  with `silence` alone and with timestamp rules. Marked *proposal, not
+  adopted*; the maintainer decides before the sign-off.
+- **Roadmap update of 2 December** (`docs/piano_sviluppo_roadmap_2026-09.md`):
+  the baseline result, the correction that the holdout sources are not unseen
+  sources, and the decisions this opens. Documentation only.
 - **`human_labels` accepts `provenance: "blind_panel"`.** The validator in
   `cats/calibration/human_labels.py` now allows a fourth provenance value for
   bands given by a person who had not seen the CATS score; the CATS fields are

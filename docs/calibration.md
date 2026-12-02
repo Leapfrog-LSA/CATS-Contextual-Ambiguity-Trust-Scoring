@@ -555,6 +555,83 @@ recalibration they are open decisions (see below).
   computed only by `research/validate_domain_penalty.py`) — *to be decided by
   the maintainer*.
 
+### Proposed addition: baselines and the silence-only question
+
+> **Status: proposal of 2 December 2026, not adopted.** It becomes part of the
+> protocol only if the maintainer accepts it before the sign-off below, and
+> records "adopted" or "not adopted" for it next to that sign-off. It adds
+> measurements on the declared holdout; it changes no score, band or weight.
+> Background and the exploratory numbers behind it:
+> [`baseline_comparison_2026-12.md`](baseline_comparison_2026-12.md).
+
+**Why.** The exit criterion (concordance ≥ 0.78) can be met or missed without
+showing whether the score beats a rule built from item dates. On the current
+53-source holdout it does not demonstrably beat one, and it flags none of the
+unreliable sources that publish regularly.
+
+**Proposed fixed requirements**
+
+6. **Baselines on the same holdout, same rows.** Next to candidate vs
+   production, report the paired difference (requirement 5 settings) of the
+   table that ships against:
+   - `silence` alone, as a weights table listing every group and all four
+     signal names (`load_weights_file` falls back to the static weights for an
+     incomplete group, without an error);
+   - the timestamp rules of `research/baseline_comparison.py` (`median_gap`,
+     `newest_age`), run unchanged from the commit recorded at sign-off;
+   - the table with `silence` left out, and the static WP 4.1 weights, as
+     context.
+7. **One window for both arms.** The signals and the timestamp rules are
+   computed on the same merged, filtered message history, with one reference
+   instant for item age, written into this section.
+8. **A source enters the comparison only with new evidence.** It needs at
+   least one message that is in no snapshot used for training. Sources with
+   none go into a separate table (count by label) and are not scored: their
+   row would repeat the training row.
+9. **Reported next to every headline number:** recall of the unreliable class
+   on live feeds (newest item at most 14 days old), the count of unreliable
+   live sources, and the pair split "silence tied / silence differs".
+10. **Nothing after 2026-09-30 is scored before the sign-off.** The maintainer
+    states here that no snapshot later than that date has been scored.
+
+**Proposed reading of the result** (one interval, read once; the verdict
+attaches to the table that ships)
+
+| Interval of the difference against the timestamp rule | Verdict |
+|---|---|
+| Lower end above the margin | Demonstrated |
+| Lower end above 0, not above the margin | Better, size unproven |
+| Upper end below the margin | Not better by a useful amount |
+| Anything else | Inconclusive |
+
+With fewer unreliable live sources than the floor below, the only verdicts
+allowed are "inconclusive" and "not better by a useful amount". The run is
+still made and reported. An inconclusive result is repeated unchanged at the
+spring attempt.
+
+**Open decisions this proposal adds**
+
+- Whether to adopt requirements 6–10 and the proposed reading of the result at
+  all — *to be decided by the maintainer*.
+- Which quantity decides: the six-level concordance, or the two-class AUC of
+  unreliable against the rest. On the current label mix 273 of 1,018
+  discordant pairs are label 70 against label 85, so concordance can improve
+  with no gain on the unreliable class — *to be decided by the maintainer*.
+- Which timestamp rule is the deciding comparator (`median_gap`, `newest_age`
+  or both) — *to be decided by the maintainer*.
+- The margin. The author of this proposal suggests 0.05, with no data behind
+  the value — *to be decided by the maintainer*.
+- The floor on unreliable live sources. The author of this proposal suggests
+  20, with no data behind the value; the 2026-09-30 snapshot has 8 — *to be
+  decided by the maintainer*.
+- Whether the sign of the difference must also hold on MBFC-rated labels
+  alone and within each language, or the claim is scoped to where it held —
+  *to be decided by the maintainer*.
+- Whether the low tail is expanded before January, by whom, and from which
+  rating source. Sources must be chosen by rating alone, before any scoring;
+  `data/ratings.csv` has no Low or Very Low row today — *to be decided by the
+  maintainer*.
+
 **Completed and dated by the maintainer:** *TODO (maintainer) — date and
 sign-off before 12 January 2027.*
 
