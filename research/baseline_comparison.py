@@ -42,7 +42,9 @@ Limits.
   ``docs/baseline_comparison_2026-12.md``.
 * The holdout rows carry no ``source_id``; they are matched to the snapshot by
   row order and checked on label, source type and the recomputed silence value.
-  A mismatch stops the script.
+  A mismatch stops the script. The check is necessary, not sufficient: two
+  rows with the same label, type and silence value could be swapped unseen, so
+  the snapshot must be the file the holdout was built from, in its order.
 * The reference instant for ``newest_age`` defaults to the end of the day in
   the snapshot's file name (the snapshot records no fetch time).
 * Labels are distant supervision (MBFC ratings and a disinformation registry);
@@ -129,7 +131,10 @@ def read_jsonl(path: Path) -> List[dict]:
 
 def source_timestamps(source: dict) -> List[datetime]:
     """Sorted item datetimes of one snapshot record, after the pipeline's own normalisation."""
-    msgs = normalize_messages(source.get("messages", []))
+    return _sorted_datetimes(normalize_messages(source.get("messages", [])))
+
+
+def _sorted_datetimes(msgs: Sequence) -> List[datetime]:
     return sorted(datetime.fromisoformat(m.timestamp.replace("Z", "+00:00")) for m in msgs)
 
 
@@ -165,6 +170,12 @@ def reference_from_filename(path: Path) -> datetime:
     return datetime(year, month, day, tzinfo=timezone.utc) + timedelta(days=1)
 
 
+def parse_reference(text: str) -> datetime:
+    """An ISO date or instant; a value without an offset is read as UTC."""
+    value = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
 def _negated(values: Sequence[Optional[float]]) -> List[float]:
     """Higher-is-worse quantities onto the reliability axis; a missing value ranks worst."""
     known = [v for v in values if v is not None]
@@ -188,7 +199,8 @@ def align(samples: Sequence[LabeledSample], snapshot: Sequence[dict]) -> List[Li
     """Check row-order alignment of the holdout with its snapshot; return timestamps per row.
 
     Raises :class:`AlignmentError` on a different length, label, source type or
-    recomputed silence value.
+    recomputed silence value. Rows that agree on all three cannot be told
+    apart, so this catches a wrong file or a shifted order, not every swap.
     """
     if len(samples) != len(snapshot):
         raise AlignmentError(f"holdout has {len(samples)} rows, snapshot has {len(snapshot)} records")
@@ -204,7 +216,7 @@ def align(samples: Sequence[LabeledSample], snapshot: Sequence[dict]) -> List[Li
             raise AlignmentError(
                 f"row {i}: silence {sample.signals['silence']} != {recomputed:.4f} recomputed from the snapshot"
             )
-        out.append(sorted(datetime.fromisoformat(m.timestamp.replace("Z", "+00:00")) for m in msgs))
+        out.append(_sorted_datetimes(msgs))
     return out
 
 
@@ -268,14 +280,12 @@ def zero_silence_stratum(
         "cats_scores_of_unreliable": sorted(round(preds[i], 1) for i in unreliable),
     }
     if len(idx) >= 2 and len(set(labels)) >= 2:
-        sub = [samples[i] for i in idx]
         conc = paired_prediction_comparison(
             labels, sub_preds, [0.0] * len(idx), replicates=replicates, level=level, seed=seed
         ).metrics[0]
         # Against a constant the reference concordance is 0.5 in every replicate.
         out["concordance"] = conc.primary
         out["concordance_interval"] = [_shift(conc.lower, 0.5), _shift(conc.upper, 0.5)]
-        out["n_sources"] = len(sub)
     if spans is not None:
         forced = [i for i in idx if not silence_observable(spans[i], samples[i].source_type)]
         out["zeros_forced_by_short_window"] = len(forced)
@@ -397,6 +407,7 @@ def _diff_row(
     metrics: Sequence[MetricDifference],
     auc_ref: Optional[float],
     budget_recall: Optional[float],
+    auc_diff: Optional[MetricDifference] = None,
 ) -> dict:
     by = {m.metric: m for m in metrics}
     row: dict = {
@@ -405,6 +416,12 @@ def _diff_row(
         "auc_unreliable": _round(auc_ref),
         "recall_at_budget": _round(budget_recall),
     }
+    if auc_diff is not None:
+        row["auc_unreliable_difference"] = {
+            "difference": auc_diff.point_difference,
+            "interval": [auc_diff.lower, auc_diff.upper],
+            "excluded": auc_diff.excluded,
+        }
     # The band recall reads a 0-100 score against the band cutoffs; a timestamp
     # rule is not on that scale, so only its rank metrics are reported.
     names = ("concordance", "spearman") if kind == "timestamps" else ("concordance", "spearman", "recall_unreliable")
@@ -474,10 +491,25 @@ def compare(
         )
 
     rows = []
+    binary = binary_labels(labels)
+    two_classes = len(set(binary)) == 2
     for name, kind, preds in references:
         pc = paired_prediction_comparison(labels, cats, preds, replicates=replicates, level=level, seed=seed)
+        # Concordance against the two-class labels is the AUC of unreliable against the rest.
+        auc_diff = (
+            paired_prediction_comparison(binary, cats, preds, replicates=replicates, level=level, seed=seed).metrics[0]
+            if two_classes
+            else None
+        )
         rows.append(
-            _diff_row(name, kind, pc.metrics, auc_unreliable(preds, labels), recall_at_budget(preds, labels, budget))
+            _diff_row(
+                name,
+                kind,
+                pc.metrics,
+                auc_unreliable(preds, labels),
+                recall_at_budget(preds, labels, budget),
+                auc_diff,
+            )
         )
 
     report: dict = {
@@ -541,7 +573,15 @@ def render(report: dict) -> str:
             f"[{_f(c['interval'][0], True)}, {_f(c['interval'][1], True)}]   "
             f"spearman ({_f(s['reference'], True)}) {_f(s['difference'], True)} "
             f"[{_f(s['interval'][0], True)}, {_f(s['interval'][1], True)}]   "
-            f"auc_unrel ({_f(row['auc_unreliable'])})   budget_recall ({_f(row['recall_at_budget'])})"
+            f"auc_unrel ({_f(row['auc_unreliable'])})"
+            + (
+                f" {_f(row['auc_unreliable_difference']['difference'], True)} "
+                f"[{_f(row['auc_unreliable_difference']['interval'][0], True)}, "
+                f"{_f(row['auc_unreliable_difference']['interval'][1], True)}]"
+                if "auc_unreliable_difference" in row
+                else ""
+            )
+            + f"   budget_recall ({_f(row['recall_at_budget'])})"
         )
     ties = report["silence_ties"]
     lines += ["", f"Label-discordant pairs by silence ({ties['rows_with_silence_zero']} rows have silence 0):"]
@@ -602,7 +642,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--weights", required=True, type=Path, help="weights table scored as full CATS")
     parser.add_argument("--holdout-snapshot", type=Path, default=None, help="snapshot the holdout was built from")
     parser.add_argument("--train-snapshots", type=Path, nargs="*", default=[], help="snapshots used for training")
-    parser.add_argument("--reference", default=None, help="ISO instant for newest_age (default: end of snapshot day)")
+    parser.add_argument(
+        "--reference",
+        default=None,
+        help="ISO date or instant for newest_age, UTC if no offset (default: end of snapshot day)",
+    )
     parser.add_argument("--stale-after-days", type=float, default=14.0, help="newest-item age that makes a feed stale")
     parser.add_argument("--bootstrap-replicates", required=True, type=int)
     parser.add_argument("--bootstrap-level", required=True, type=float)
@@ -625,9 +669,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             snapshot = read_jsonl(args.holdout_snapshot)
             timestamps = align(samples, snapshot)
             reference = (
-                datetime.fromisoformat(args.reference.replace("Z", "+00:00"))
-                if args.reference
-                else reference_from_filename(args.holdout_snapshot)
+                parse_reference(args.reference) if args.reference else reference_from_filename(args.holdout_snapshot)
             )
         report = compare(
             samples,

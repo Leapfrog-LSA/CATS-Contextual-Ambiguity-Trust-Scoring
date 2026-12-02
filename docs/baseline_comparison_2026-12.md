@@ -12,23 +12,33 @@ signal, score, band, weight or `ENGINE_VERSION` changes.
 > Labels are distant supervision (MBFC ratings and a disinformation
 > registry), so the figures are ordinal rank agreement with those labels, not
 > probabilities and not human judgements (WP 4.1/4.3).
+>
+> **On the roadmap constraint.** This was run on 2 December 2026, before the
+> mid-December date of "no spike on new signals", and without a maintainer
+> decision on whether that constraint covers research-only baselines. The
+> timestamp rules below are comparators, not signals. If the maintainer reads
+> the constraint as covering them, that part can be withdrawn.
 
 ## Summary
 
-1. **CATS ranks better than its own silence signal.** Concordance +0.104,
-   95% interval [+0.017, +0.190]. The Spearman difference is not
-   distinguishable from zero ([−0.114, +0.294]).
-2. **A one-line timestamp rule matches CATS.** Ranking sources by the age of
-   their newest item gives concordance 0.754 against 0.750 for CATS
-   (difference −0.003, [−0.159, +0.152]) and separates the unreliable class
-   better (AUC 0.884 against 0.814). The intervals are wide; what the data
-   shows is that CATS is **not demonstrably better** than that rule.
+1. **CATS ranks better than its own silence signal on the six-level
+   ordering.** Concordance +0.104, 95% interval [+0.017, +0.190]. On Spearman
+   ([−0.114, +0.294]) and on separating unreliable sources from the rest (AUC
+   +0.066, [−0.019, +0.169]) the difference is not distinguishable from zero.
+2. **CATS is not demonstrably better than a one-line timestamp rule.**
+   Ranking sources by the age of their newest item gives concordance 0.754
+   against 0.750 for CATS (difference −0.003, [−0.159, +0.152]). Its AUC for
+   the unreliable class is higher as a point value (0.884 against 0.814), but
+   that difference is not distinguishable from zero either (−0.070,
+   [−0.204, +0.044]). The intervals are wide: the data cannot tell the two
+   apart, in either direction.
 3. **On feeds a silence rule cannot see, CATS flags nothing.** Where silence
    is 0 (42 sources, 7 of them unreliable), CATS puts none of the 7 in a low
    band: their scores run from 63.8 to 69.9. All 5 unreliable sources CATS
    catches are silent ones.
-4. **Two signals carry the score.** Removing `volatility` or `gaming` changes
-   concordance by −0.001. The gain over silence comes from `coherence`.
+4. **Two signals carry the score.** Without `volatility` or without `gaming`
+   concordance is 0.751 against 0.750 with them: no measurable contribution.
+   The gain over silence comes from `coherence`.
 5. **Calibrated weights are not demonstrably better than the static ones**
    on this holdout: +0.017, [−0.056, +0.086].
 
@@ -67,7 +77,10 @@ python research/baseline_comparison.py \
   interval is for the difference itself.
 - **Row matching.** The holdout rows carry no `source_id`. The script matches
   them to the snapshot by row order and checks label, source type and the
-  recomputed silence value for all 53; a mismatch stops the run.
+  recomputed silence value for all 53; a mismatch stops the run. The check
+  catches a wrong file or a shifted order. It cannot catch a swap between two
+  rows that agree on all three, so the snapshot must be the file the holdout
+  was built from, in its order.
 
 The timestamp rules are comparators. They are not signals, are not in
 `SIGNAL_NAMES`, and nothing in the scoring path reads them.
@@ -97,8 +110,8 @@ falls.
 | `silence` only | 0.646 | +0.104 [+0.017, +0.190] | +0.080 [−0.114, +0.294] | 0.748 | 0.533 |
 | `coherence` only | 0.528 | +0.222 [+0.089, +0.361] | +0.492 [+0.199, +0.789] | 0.458 | 0.133 |
 | `volatility` only | 0.561 | +0.189 [+0.059, +0.322] | +0.403 [+0.120, +0.682] | 0.624 | 0.400 |
-| `gaming` only | 0.482 | +0.268 [+0.087, +0.434] | +0.585 [+0.186, +0.942] | 0.493 | 0.267 |
-| CATS without `silence` | 0.551 | +0.199 [+0.073, +0.334] | +0.437 [+0.159, +0.730] | 0.490 | 0.200 |
+| `gaming` only | 0.482 | +0.268 [+0.087, +0.434] | +0.585 [+0.185, +0.942] | 0.493 | 0.267 |
+| CATS without `silence` | 0.551 | +0.199 [+0.073, +0.334] | +0.437 [+0.159, +0.730] | 0.489 | 0.200 |
 | CATS without `coherence` | 0.627 | +0.124 [+0.002, +0.254] | +0.239 [+0.001, +0.504] | 0.786 | 0.533 |
 | CATS without `volatility` | 0.751 | −0.001 [−0.025, +0.026] | +0.008 [−0.038, +0.064] | 0.805 | 0.533 |
 | CATS without `gaming` | 0.751 | −0.001 [−0.008, +0.004] | −0.003 [−0.018, +0.006] | 0.816 | 0.533 |
@@ -107,8 +120,21 @@ falls.
 | `newest_age` (timestamps) | 0.754 | −0.003 [−0.159, +0.152] | +0.004 [−0.294, +0.300] | 0.884 | 0.600 |
 | `silence_then_cadence` (timestamps) | 0.677 | +0.074 [−0.036, +0.191] | +0.151 [−0.065, +0.388] | 0.805 | 0.533 |
 
-CATS's own queue recall is 0.533 and its AUC 0.814. No timestamp rule is
-worse than CATS on the queue, and `newest_age` is better on AUC.
+CATS's own queue recall is 0.533 (8 of 15) and its AUC 0.814. The two rules
+at 0.600 find one more source (9 of 15); that is a one-source difference.
+
+AUC difference, CATS minus reference, for the comparisons that matter here:
+
+| Reference | Δ AUC unreliable [95%] |
+|---|---:|
+| `silence` only | +0.066 [−0.019, +0.169] |
+| Static WP 4.1 weights | +0.009 [−0.090, +0.105] |
+| `median_gap` | +0.032 [−0.118, +0.194] |
+| `newest_age` | −0.070 [−0.204, +0.044] |
+| `silence_then_cadence` | +0.009 [−0.110, +0.141] |
+
+Every interval contains zero. The script prints the same interval for every
+row.
 
 **Where the gain over silence comes from**
 
@@ -165,24 +191,26 @@ others are in the documents cited.
   threshold ([`volatility_retune_2026-08.md`](volatility_retune_2026-08.md)),
   the gaming redesign ([`gaming_redesign_2026-08.md`](gaming_redesign_2026-08.md))
   and the domain penalty all cite holdout metrics. It is not a clean
-  confirmatory set, which the January protocol already says.
+  confirmatory set. The January protocol already says that runs on it only
+  exercise the tooling.
 - **Labels partly encode feed liveness.** Most label-10 rows come from
   membership in a disinformation registry, and many of those sites stopped
   publishing years ago. A rule that detects dead feeds therefore predicts the
   label. That flatters `silence`, `newest_age` and CATS alike, and it is not
   evidence about sources that publish regularly.
 
-Other limits: 53 sources and 15 positives give wide intervals; about two
-thirds of the sources are not Italian, where `coherence` is weakest; the
+Other limits: 53 sources and 15 positives give wide intervals; 45 of the 53
+sources are not Italian by the pipeline's language detector
+(`detect_language` on the snapshot), and `coherence` is weakest there; the
 timestamp rules were run once and not tuned, so a tuned rule could do better.
 
 ## What it means
 
 - **The claim the data supports:** on a reused holdout, CATS orders sources
-  better than its own silence signal, and it flags none of the unreliable
-  sources that publish regularly.
+  on the six-level scale better than its own silence signal, and it flags
+  none of the unreliable sources that publish regularly.
 - **The claim it does not support:** that CATS beats a rule a customer could
-  write from item dates. On this data it does not.
+  write from item dates. On this data the two cannot be told apart.
 - **For the January recalibration:** a concordance of 0.78 can be reached, or
   missed, without telling us anything about that question. The comparison has
   to be part of the protocol, on the holdout declared there. A proposal is in
@@ -190,22 +218,25 @@ timestamp rules were run once and not tuned, so a tuned rule could do better.
 - **For the data work:** the deciding quantity is the number of unreliable
   sources that are still publishing, not the total number of sources. The
   last committed snapshot (2026-09-30) has 103 sources and 16 unreliable ones,
-  of which 8 have an item in the last 14 days. With 8 positives no comparison
-  can be decided; the January result on this question is likely to be
+  of which 8 have an item in the last 14 days. That count is a proxy: the
+  January holdout comes from later snapshots, which are unread. With about 8
+  positives only a very large difference could be resolved, so unless the
+  live low tail grows the January result on this question is likely to be
   "inconclusive", and that should be stated in advance.
 
 ## Not done here
 
 - **Jul–Sep window.** Rebuilding the dataset on the committed snapshots after
   2026-07-06 needs the SBERT backend and was not run. It would remove the
-  message overlap but not the shared sources, and that pool was already scored
-  at the 21 August checkpoint, so it would also be exploratory.
+  message overlap but not the shared sources, and the part of that pool up to
+  21 August was already scored at the checkpoint of that date, so it would
+  also be exploratory.
 - **Snapshots after 2026-09-30.** Not fetched and not scored. They are the
   only material for the January holdout and must stay unread until the
   protocol is signed.
-- **Label origin and language strata.** The committed holdout rows carry no
-  `diagnostics` block; a rebuild is needed to split MBFC-rated from
-  registry-derived labels, and Italian from other languages.
+- **Label origin and language strata.** The comparison was not split by
+  label origin (MBFC-rated or registry-derived) or by language. With 8
+  Italian sources and 15 positives the strata would be too small to read.
 - **Fitted baselines** (for example a regression on timestamp features) and
   external data such as domain age. Both were left out on purpose: the first
   would be fitted on the sources it is tested on, the second is a new signal

@@ -158,16 +158,24 @@ Solo misura: nessun segnale, punteggio, peso o banda cambiato. Numeri e metodo
 in [`baseline_comparison_2026-12.md`](baseline_comparison_2026-12.md); lo
 script è `research/baseline_comparison.py`.
 
+Questo lavoro è stato eseguito il 2 dicembre, prima di metà dicembre e senza
+una decisione del maintainer sul vincolo "nessuno spike su nuovi segnali". Le
+regole sui timestamp sono termini di confronto, non segnali; se il maintainer
+ritiene che il vincolo le copra, quella parte si può ritirare.
+
 - **Risultato, esplorativo.** Sull'holdout di 53 fonti:
-  - CATS ordina meglio del solo `silence`: concordanza +0,104, intervallo al
-    95% [+0,017, +0,190]. Sullo Spearman la differenza non si distingue da
-    zero.
-  - Una regola di una riga sui soli timestamp, l'età dell'ultimo articolo,
-    eguaglia CATS: concordanza 0,754 contro 0,750. CATS **non è
-    dimostrabilmente migliore** di quella regola.
+  - CATS ordina meglio del solo `silence` sulla scala a sei livelli:
+    concordanza +0,104, intervallo al 95% [+0,017, +0,190]. Sullo Spearman e
+    sulla separazione tra fonti inaffidabili e resto (AUC +0,066,
+    [−0,019, +0,169]) la differenza non si distingue da zero.
+  - CATS **non è dimostrabilmente migliore** di una regola di una riga sui
+    soli timestamp, l'età dell'ultimo articolo: concordanza 0,750 contro
+    0,754, differenza −0,003, [−0,159, +0,152]. I dati non distinguono i due,
+    in nessuna direzione.
   - Dove `silence` vale 0 (42 fonti, 7 inaffidabili) CATS non mette nessuna
     delle 7 in una fascia bassa.
-  - Togliere `volatility` o `gaming` non cambia la concordanza (−0,001). I
+  - Senza `volatility` o senza `gaming` la concordanza è 0,751 contro 0,750:
+    nessun contributo misurabile. I
     pesi calibrati non sono dimostrabilmente migliori di quelli statici
     (+0,017, [−0,056, +0,086]).
 - **Correzione di una frase ripetuta nei documenti.** Le 53 fonti dell'holdout
@@ -176,9 +184,11 @@ script è `research/baseline_comparison.py`.
   raccolto dopo, non "fonti mai viste".
 - **Il dato che decide è la coda bassa viva.** Nell'ultimo snapshot nel repo
   (30 settembre) ci sono 103 fonti e 16 inaffidabili; solo 8 hanno un articolo
-  negli ultimi 14 giorni. Con 8 casi nessun confronto si può decidere: su
-  questa domanda l'esito di gennaio sarà con ogni probabilità "inconcludente",
-  e va scritto prima.
+  negli ultimi 14 giorni. Il conteggio è un'approssimazione: l'holdout di
+  gennaio verrà da snapshot successivi, non ancora letti. Con circa 8 casi si
+  distingue solo una differenza molto grande: se la coda bassa viva non
+  cresce, su questa domanda l'esito di gennaio sarà probabilmente "non
+  conclusivo", e va scritto prima.
 - **Proposta, non adottata:** cinque requisiti in più per il protocollo di
   gennaio (confronto obbligatorio con le baseline, stessa finestra per i due
   bracci, solo fonti con messaggi nuovi, recall sui feed vivi accanto a ogni
@@ -188,8 +198,8 @@ script è `research/baseline_comparison.py`.
 - **Decisioni del maintainer che questo aggiornamento apre:**
   - adottare o no i requisiti proposti, con margine e soglia minima di fonti
     inaffidabili vive;
-  - se il vincolo di metà dicembre copre le baseline di sola ricerca (qui sono
-    state trattate come misura, non come segnali);
+  - se il vincolo di metà dicembre copre le baseline di sola ricerca (vedi la
+    nota in apertura di questa sezione);
   - ampliare la coda bassa prima di gennaio: fonti scelte solo per rating,
     prima di qualunque punteggio. `data/ratings.csv` oggi non ha righe Low o
     Very Low, quindi servono nuove ricerche su MBFC;
@@ -422,9 +432,9 @@ Legenda: **S** / **M** / **L** = sforzo piccolo / medio / grande.
 - **Calibrazione:** la discriminazione dipende da `silence`. Una fonte ostile
   che pubblica a ritmo regolare passa inosservata: oggi 2 fonti inaffidabili su
   3 sfuggono.
-- **Valore aggiunto non dimostrato:** sull'holdout attuale una regola
-  sull'età dell'ultimo articolo eguaglia CATS, e CATS non segnala nessuna
-  fonte inaffidabile tra quelle che pubblicano con regolarità
+- **Valore aggiunto non dimostrato:** sull'holdout attuale CATS non è
+  dimostrabilmente migliore di una regola sull'età dell'ultimo articolo, e non
+  segnala nessuna fonte inaffidabile tra quelle che pubblicano con regolarità
   ([`baseline_comparison_2026-12.md`](baseline_comparison_2026-12.md)).
 - **Dati:** campione piccolo (53 fonti nell'holdout, tutte presenti anche nel
   train) ed etichette MBFC sbilanciate verso l'inglese. I numeri sono indicativi, non un'accuratezza

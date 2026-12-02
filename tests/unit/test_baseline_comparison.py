@@ -5,10 +5,18 @@ from pathlib import Path
 import pytest
 
 from cats.calibration.dataset import SIGNAL_NAMES, LabeledSample
-from cats.calibration.evaluate import paired_bootstrap_comparison, paired_prediction_comparison, static_weights_for
-from cats.calibration.objective import predict_scores
+from cats.calibration.evaluate import (
+    _bootstrap_indices,
+    _interval,
+    bootstrap_metrics,
+    paired_bootstrap_comparison,
+    paired_prediction_comparison,
+    static_weights_for,
+)
+from cats.calibration.objective import pairwise_concordance, predict_scores
 from research.baseline_comparison import (
     AlignmentError,
+    _negated,
     align,
     auc_unreliable,
     compare,
@@ -19,11 +27,13 @@ from research.baseline_comparison import (
     only,
     overlap,
     pair_decomposition,
+    parse_reference,
     rank_score,
     recall_at_budget,
     reference_from_filename,
     render,
     source_timestamps,
+    zero_silence_stratum,
 )
 
 T0 = datetime(2026, 7, 1, tzinfo=timezone.utc)
@@ -90,6 +100,15 @@ def test_timestamp_helpers():
     )
     with pytest.raises(ValueError):
         reference_from_filename(Path("snapshot.jsonl"))
+    # A date or instant without an offset is read as UTC, so it can be subtracted from item dates.
+    assert parse_reference("2026-07-07") == datetime(2026, 7, 7, tzinfo=timezone.utc)
+    assert parse_reference("2026-07-07T00:00:00Z") == datetime(2026, 7, 7, tzinfo=timezone.utc)
+    assert newest_age_hours(ts, parse_reference("2026-08-01")) > 0
+
+
+def test_negated_ranks_a_missing_value_worst():
+    assert _negated([1.0, None, 5.0]) == [-1.0, -6.0, -5.0]
+    assert _negated([None]) == [-1.0]
 
 
 def test_rank_score_keeps_ties_and_orders_worse_keys_lower():
@@ -135,6 +154,9 @@ def test_align_accepts_matching_rows_and_rejects_mismatches():
         align(samples, [dict(SNAPSHOT[0], label=10.0)] + SNAPSHOT[1:])
     with pytest.raises(AlignmentError):
         align(samples, list(reversed(SNAPSHOT)))
+    # Documented limit: rows equal on label, type and silence cannot be told apart.
+    swapped = [SNAPSHOT[1], SNAPSHOT[0]] + SNAPSHOT[2:]
+    assert len(align(samples, swapped)) == len(samples)
 
 
 def test_overlap_counts_shared_sources_and_identical_messages():
@@ -161,6 +183,23 @@ def test_paired_prediction_comparison_matches_the_weights_version():
         seed=3,
     )
     assert by_scores.metrics == by_weights.metrics
+    # Independent recomputation, so the shared implementation is pinned too.
+    labels = [s.label for s in samples]
+    a, b = predict_scores(samples, primary), predict_scores(samples, reference)
+    diffs = []
+    for idx in _bootstrap_indices(len(samples), 40, 3):
+        lab = [labels[i] for i in idx]
+        if len(set(lab)) < 2:
+            continue
+        diffs.append(pairwise_concordance([a[i] for i in idx], lab) - pairwise_concordance([b[i] for i in idx], lab))
+    conc = by_scores.metrics[0]
+    assert conc.metric == "concordance"
+    assert conc.defined == len(diffs) and conc.excluded == 40 - len(diffs)
+    lower, upper = _interval(diffs, 0.9)
+    assert (conc.lower, conc.upper) == (round(lower, 4), round(upper, 4))
+    assert conc.point_difference == pytest.approx(
+        pairwise_concordance(a, labels) - pairwise_concordance(b, labels), abs=1e-4
+    )
     with pytest.raises(ValueError):
         paired_prediction_comparison([1.0, 2.0], [1.0], [1.0, 2.0], replicates=5, level=0.9, seed=0)
 
@@ -188,10 +227,31 @@ def test_compare_reports_weight_and_timestamp_references():
     assert zero["rows"] == 4 and zero["unreliable_rows"] == 0
     # a (24 h) and d (32 h) span less than the 96 h threshold; b (48 h) too; c spans exactly 96 h.
     assert zero["zeros_forced_by_short_window"] == 4
-    assert full["live_stratum"]["rows"] + full["live_stratum"]["stale_rows"] == len(samples)
+    # At 19 July (432 h after 1 July) the newest items are 408 h (a), 384 h (b), 336 h (c), 400 h (d),
+    # 22 h (e) and 312 h (f) old. The limit is 14 days = 336 h, inclusive: c, e and f are live.
+    assert full["live_stratum"]["rows"] == 3 and full["live_stratum"]["stale_rows"] == 3
+    assert full["live_stratum"]["unreliable_rows"] == 2 and full["live_stratum"]["stale_unreliable_rows"] == 0
+    assert "auc_unreliable_difference" in by_name["silence only"]
     assert "EXPLORATORY" in render(full)
     with pytest.raises(ValueError):
         compare(samples, weights, replicates=30, level=0.9, seed=1, timestamps=align(samples, SNAPSHOT))
+
+
+def test_zero_silence_interval_is_the_plain_concordance_interval():
+    # Labels differ inside the silence-0 rows, so the stratum has an interval to check.
+    samples = [
+        LabeledSample("news", {"coherence": c, "volatility": 20.0, "silence": 0.0, "gaming": 30.0}, lbl)
+        for c, lbl in [(80, 85.0), (70, 85.0), (60, 70.0), (65, 70.0), (40, 10.0), (55, 30.0), (75, 50.0)]
+    ]
+    weights = static_weights_for(["news"])
+    preds = predict_scores(samples, weights)
+    stratum = zero_silence_stratum(samples, preds, None, replicates=200, level=0.9, seed=2)
+    direct = {m.metric: m for m in bootstrap_metrics(samples, weights, replicates=200, level=0.9, seed=2)}[
+        "concordance"
+    ]
+    assert stratum["rows"] == 7 and stratum["unreliable_rows"] == 2
+    assert stratum["concordance"] == direct.point
+    assert stratum["concordance_interval"] == pytest.approx([direct.lower, direct.upper], abs=1e-4)
 
 
 def test_main_emits_clean_json_and_writes_nothing(tmp_path, capsys):
@@ -204,7 +264,9 @@ def test_main_emits_clean_json_and_writes_nothing(tmp_path, capsys):
         encoding="utf-8",
     )
     snapshot = tmp_path / "labelled_sources_2026-07-18.jsonl"
-    snapshot.write_text("".join(json.dumps(src) + "\n" for src in SNAPSHOT), encoding="utf-8")
+    # A repeated item makes the pipeline log a line; it must not land in the JSON on stdout.
+    with_duplicate = [dict(SNAPSHOT[0], messages=SNAPSHOT[0]["messages"] + SNAPSHOT[0]["messages"][:1])] + SNAPSHOT[1:]
+    snapshot.write_text("".join(json.dumps(src) + "\n" for src in with_duplicate), encoding="utf-8")
     weights = tmp_path / "weights.json"
     weights.write_text(json.dumps({"weights": static_weights_for(["news", "default"])}), encoding="utf-8")
     before = sorted(p.name for p in tmp_path.iterdir())
@@ -226,7 +288,9 @@ def test_main_emits_clean_json_and_writes_nothing(tmp_path, capsys):
         ]
     )
     assert code == 0
-    report = json.loads(capsys.readouterr().out)
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert "normalize_messages" in captured.err
     assert report["n"] == 6
     assert report["overlap"]["share_identical"] == 1.0
     assert report["reference_instant"].startswith("2026-07-19")

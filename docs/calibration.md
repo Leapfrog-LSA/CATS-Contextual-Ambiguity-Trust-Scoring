@@ -558,7 +558,8 @@ recalibration they are open decisions (see below).
 ### Proposed addition: baselines and the silence-only question
 
 > **Status: proposal of 2 December 2026, not adopted.** It becomes part of the
-> protocol only if the maintainer accepts it before the sign-off below. It adds
+> protocol only if the maintainer accepts it before the sign-off below, and
+> records "adopted" or "not adopted" for it next to that sign-off. It adds
 > measurements on the declared holdout; it changes no score, band or weight.
 > Background and the exploratory numbers behind it:
 > [`baseline_comparison_2026-12.md`](baseline_comparison_2026-12.md).
@@ -610,17 +611,19 @@ spring attempt.
 
 **Open decisions this proposal adds**
 
-- Whether to adopt requirements 6–10 at all — *to be decided by the maintainer*.
+- Whether to adopt requirements 6–10 and the proposed reading of the result at
+  all — *to be decided by the maintainer*.
 - Which quantity decides: the six-level concordance, or the two-class AUC of
   unreliable against the rest. On the current label mix 273 of 1,018
   discordant pairs are label 70 against label 85, so concordance can improve
   with no gain on the unreliable class — *to be decided by the maintainer*.
 - Which timestamp rule is the deciding comparator (`median_gap`, `newest_age`
   or both) — *to be decided by the maintainer*.
-- The margin (0.05 was suggested in review) — *to be decided by the
-  maintainer*.
-- The floor on unreliable live sources (20 was suggested; the 2026-09-30
-  snapshot has 8) — *to be decided by the maintainer*.
+- The margin. The author of this proposal suggests 0.05, with no data behind
+  the value — *to be decided by the maintainer*.
+- The floor on unreliable live sources. The author of this proposal suggests
+  20, with no data behind the value; the 2026-09-30 snapshot has 8 — *to be
+  decided by the maintainer*.
 - Whether the sign of the difference must also hold on MBFC-rated labels
   alone and within each language, or the claim is scoped to where it held —
   *to be decided by the maintainer*.

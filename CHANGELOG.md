@@ -14,14 +14,16 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   compares the full score with each signal alone, the calibrated table with
   one signal left out, the static weights, and three rules computed from item
   timestamps alone (`median_gap`, `newest_age`, `silence_then_cadence`). It
-  reports paired bootstrap intervals, the split of pairs into "silence tied"
+  reports paired bootstrap intervals (for concordance, Spearman and the AUC
+  of unreliable against the rest), the split of pairs into "silence tied"
   and "silence differs", the stratum where silence is 0, live feeds, and how
   much of the holdout snapshot is already in the training snapshots.
   - **Result, exploratory:** on the 53-source holdout the score beats
     `silence` alone on concordance (+0.104, 95% interval [+0.017, +0.190]) but
-    is not demonstrably better than ranking by newest-item age (0.754 against
-    0.750), and puts none of the 7 unreliable sources with silence 0 in a low
-    band.
+    not demonstrably on the AUC of unreliable against the rest (+0.066,
+    [−0.019, +0.169]). It is not demonstrably better than ranking by
+    newest-item age (difference −0.003, [−0.159, +0.152]), and puts none of
+    the 7 unreliable sources with silence 0 in a low band.
   - **Holdout overlap:** all 53 holdout sources are also in train, and 50.3%
     of the holdout messages are identical to a training message.
   - **No score changes:** the timestamp rules are comparators. They are not
