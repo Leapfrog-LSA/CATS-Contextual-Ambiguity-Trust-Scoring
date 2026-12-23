@@ -126,6 +126,61 @@ For the low tail, add a few documented Italian low-reliability feeds (e.g. from
 the disinformation registry in `data/disinfo_sources.csv` that expose RSS) —
 same two-row procedure, rating `Low`/`Very Low`.
 
+## Low tail for the spring 2027 attempt: `cats.calibration.add_low_tail`
+
+The January 2027 protocol (`docs/calibration.md` → *Data* → *Low tail*) grows
+the live low tail for the spring attempt with MBFC **Low** / **Very Low**
+sources *chosen by rating alone, before any scoring*, read by the maintainer
+and recorded with URL and date. Use this command for it, not the two-row
+procedure above. Maintainer guide, in Italian:
+[guida_coda_bassa.md](guida_coda_bassa.md).
+
+```bash
+# Dry run: writes nothing, prints one outcome per row (addable / already present / skipped + reason).
+python -m cats.calibration.add_low_tail --candidates my_candidates.csv
+# Apply: appends to the three files below and logs every row.
+python -m cats.calibration.add_low_tail --candidates my_candidates.csv --apply
+```
+
+- **Input:** a hand-filled CSV with columns
+  `domain,name,mbfc_rating,mbfc_url,retrieved,site_url,rss_url,source_type`
+  (template `examples/low_tail_candidates_template.csv`, fake example
+  `examples/low_tail_candidates_example.csv`). `name`, `rss_url` and
+  `source_type` may be empty; an empty `rss_url` is looked up in the
+  homepage's `<link rel="alternate">`.
+- **Rating:** only `Low` / `Very Low`, mapped by `label_from_ratings.map_label`
+  (30 / 10). A missing or other rating rejects the row; nothing is inferred or
+  corrected (letter case is normalised to the files' spelling). MBFC is never
+  contacted: its terms are left to counsel.
+- **Skips** (each one reported, and logged with `--apply`): incomplete or
+  invalid row, rating not allowed, already present (normalised host in
+  `labels.jsonl`, `ratings.csv`, `ratings_provenance.csv` or
+  `disinfo_sources.csv`; same `source_id` or feed in `labels.jsonl`; a repeat
+  of an earlier row of the same file), feed not fetchable, feed not parseable.
+  The feed is fetched with `collect_rss.fetch_feed` (refuses non-public
+  addresses at every hop) and parsed with `collect_rss.parse_feed`.
+- **Rating alone:** no score, signal, silence value or publishing frequency is
+  computed or shown, and rows keep the file order. Only the item count of the
+  feed is printed, as information; no item date is read. Unlike
+  `research/feed_health_audit.py`, there is no `stale` outcome.
+- **Append-only:** `data/ratings.csv`, `data/ratings_provenance.csv` (both
+  CRLF, kept) and `data/labels.jsonl` only get new lines at the end; a re-run
+  on the same file adds nothing new. `data/Fonti_OSINT.csv` is not touched,
+  so — like the curated low tail above — these rows are not reproduced by
+  `label_from_ratings`.
+- **Log:** `data/low_tail_additions_log.csv` (`date,domain,outcome,reason`,
+  date in UTC), created on the first `--apply` and versioned. Sources dated
+  after 2026-09-30 are not scored in the January run.
+- **Open, for the maintainer:** when to start relative to counsel's answer on
+  the MBFC terms; how the private collector in `cats-snapshots` picks up new
+  `labels.jsonl` rows (not documented here — the guide says to check only the
+  source count of a later snapshot, and when that check is allowed under the
+  sign-off).
+
+Note: when the SAFETY section above was written, `ratings.csv` held no Low /
+Very Low rows (the eight MBFC-rated low-tail outlets are only in
+`ratings_provenance.csv`). Rows added with `add_low_tail` are written to both.
+
 > Leakage discipline (CLAUDE.md): ratings come from MBFC (or the documented
 > disinfo registry), never invented; the labelled set is never used as a
 > scoring feature. Re-verify each MBFC page — ratings change over time.

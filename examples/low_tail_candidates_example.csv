@@ -1,0 +1,6 @@
+domain,name,mbfc_rating,mbfc_url,retrieved,site_url,rss_url,source_type
+fonte-uno.example,Fonte Uno (finta),Very Low,https://mediabiasfactcheck.com/fonte-uno/,2026-12-20,https://fonte-uno.example,https://fonte-uno.example/feed/,news
+fonte-due.example,Fonte Due (finta),Low,https://mediabiasfactcheck.com/fonte-due/,2026-12-20,https://www.fonte-due.example,,
+fonte-tre.example,Fonte Tre (finta),Mixed,https://mediabiasfactcheck.com/fonte-tre/,2026-12-20,https://fonte-tre.example,https://fonte-tre.example/rss,
+fonte-quattro.example,Fonte Quattro (finta),Low,,2026-12-20,https://fonte-quattro.example,https://fonte-quattro.example/feed/,
+www.fonte-uno.example,Fonte Uno bis (finta),Very Low,https://mediabiasfactcheck.com/fonte-uno/,2026-12-20,https://fonte-uno.example,,
