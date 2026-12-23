@@ -9,6 +9,34 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Low-tail intake command for the spring 2027 attempt**
+  (`python -m cats.calibration.add_low_tail`). It reads a hand-filled CSV of
+  candidate sources (domain, MBFC rating, MBFC page URL, date read, site URL,
+  feed URL if known) and gives each row one of four outcomes: addable,
+  already present, skipped (feed not fetchable, not parseable or not found),
+  or invalid (an input error to correct).
+  - **Chosen by rating alone.** Only MBFC `Low` / `Very Low`, mapped by the
+    existing `map_label`; any other or missing rating makes the row invalid.
+    No score, signal, silence value or publishing frequency is computed or
+    shown, and rows keep the file order. No MBFC address is requested, not
+    even through a redirect: `collect_rss.fetch_feed` gains an optional
+    `on_hop` check, unused by its other callers.
+  - **Exclusions** only for a source already present in
+    `labels.jsonl`, `ratings.csv` or `ratings_provenance.csv` (normalised
+    host, or the same feed), or a feed that cannot be fetched or parsed.
+    `disinfo_sources.csv` is not read. Feeds go through the collector's own
+    `fetch_feed` (non-public addresses refused) and `parse_feed`.
+  - **Dry run by default.** `--apply` appends to `data/ratings.csv`,
+    `data/ratings_provenance.csv` and `data/labels.jsonl` (existing bytes
+    and line endings kept; all or nothing; one run at a time; re-runs add
+    no duplicate) and logs every row to
+    `data/low_tail_additions_log.csv` with date, domain, outcome and reason.
+  - Errors in the input files are explained in Italian, without a traceback.
+  - Maintainer guide in Italian: `docs/guida_coda_bassa.md`; runbook
+    section in `docs/dataset_expansion_runbook.md`; template and fake
+    example in `examples/`.
+  - **No data or score changes:** no source is added by this change, and no
+    score, band, weight, threshold or `ENGINE_VERSION` changes.
 - **Rehearsal script for the January 2027 protocol**
   (`research/protocol_rehearsal.py`). It runs the protocol's command sequence
   with the real tools on committed snapshots (train on messages up to

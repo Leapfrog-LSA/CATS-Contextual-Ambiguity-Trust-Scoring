@@ -108,6 +108,15 @@ outlets added directly to the catalogue+ratings join since (`repubblica.it`,
 python -m cats.calibration.collect_rss --labels data/labels.jsonl --out labelled_sources.jsonl
 ```
 
+## `low_tail_additions_log.csv` — log of low-tail additions
+
+Created by the first `python -m cats.calibration.add_low_tail --apply` (it does
+not exist until then). One line per candidate per applied run:
+`date,domain,outcome,reason`, date in UTC, outcome `aggiunta` / `già presente`
+/ `saltata` (feed problem) / `non valida` (input error, not an exclusion). Append-only and versioned; the date identifies sources added after
+2026-09-30, which are not scored in the January 2027 run. See
+[`guida_coda_bassa.md`](../docs/guida_coda_bassa.md).
+
 ## `human_labels.jsonl` — human score-disagreement labels
 
 Empty at first; grows as reviewers file "score feedback" issues (see

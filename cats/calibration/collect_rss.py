@@ -101,6 +101,8 @@ DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 5
 DEFAULT_USER_AGENT = "CATS-calibration-collector/1.0 (+https://github.com/Leapfrog-LSA)"
 
+HopCheck = Callable[[str], None]
+
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 _EMAIL_RE = re.compile(r"\S+@\S+")
@@ -254,7 +256,9 @@ def parse_feed(xml_text: str) -> List[dict]:
 
 
 # ── Fetching ────────────────────────────────────────────────────────────────
-def _fetch_via_curl(url: str, client: httpx.Client, max_bytes: int, allow_private: bool = False) -> Optional[str]:
+def _fetch_via_curl(
+    url: str, client: httpx.Client, max_bytes: int, allow_private: bool = False, on_hop: Optional[HopCheck] = None
+) -> Optional[str]:
     """Retry a 403 via ``curl``, whose client fingerprint some WAFs let through.
 
     Redirects are followed one hop at a time, each target going through
@@ -273,6 +277,8 @@ def _fetch_via_curl(url: str, client: httpx.Client, max_bytes: int, allow_privat
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         try:
+            if on_hop is not None:
+                on_hop(current)
             check_url(current, allow_private=allow_private)
         except UnsafeURLError as exc:
             logger.warning("collect_rss_curl_redirect_refused", url=current, reason=str(exc))
@@ -317,7 +323,9 @@ def _fetch_via_curl(url: str, client: httpx.Client, max_bytes: int, allow_privat
     return None
 
 
-def _get_capped(url: str, client: httpx.Client, max_bytes: int, allow_private: bool) -> str:
+def _get_capped(
+    url: str, client: httpx.Client, max_bytes: int, allow_private: bool, on_hop: Optional[HopCheck] = None
+) -> str:
     """GET ``url`` following redirects by hand, checking every hop, reading at most ``max_bytes``.
 
     Redirects are followed here rather than by the client so that each target
@@ -327,6 +335,8 @@ def _get_capped(url: str, client: httpx.Client, max_bytes: int, allow_private: b
     """
     current = url
     for _ in range(MAX_REDIRECTS + 1):
+        if on_hop is not None:
+            on_hop(current)
         check_url(current, allow_private=allow_private)
         with client.stream("GET", current, follow_redirects=False) as resp:
             if resp.is_redirect:
@@ -346,22 +356,30 @@ def _get_capped(url: str, client: httpx.Client, max_bytes: int, allow_private: b
     raise ValueError(f"fetch failed: more than {MAX_REDIRECTS} redirects from {url}")
 
 
-def fetch_feed(url: str, client: httpx.Client, max_bytes: int = DEFAULT_MAX_BYTES, allow_private: bool = False) -> str:
+def fetch_feed(
+    url: str,
+    client: httpx.Client,
+    max_bytes: int = DEFAULT_MAX_BYTES,
+    allow_private: bool = False,
+    on_hop: Optional[HopCheck] = None,
+) -> str:
     """GET one feed and return its body.
 
     Raises :class:`~cats.core.url_guard.UnsafeURLError` (a ``ValueError``) if
     the URL or any redirect hop targets a non-public address, and
     ``ValueError`` on an HTTP error, an oversize body or too many redirects.
     ``allow_private=True`` lifts the address check for deliberate local use.
+    ``on_hop``, if given, is called with the URL and with each redirect target
+    before its host is resolved or requested; it refuses one by raising ``UnsafeURLError``.
     """
     try:
-        return _get_capped(url, client, max_bytes, allow_private)
+        return _get_capped(url, client, max_bytes, allow_private, on_hop)
     except UnsafeURLError:
         raise
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 403:
             # The 403 came from the last hop, which check_url already passed.
-            fallback = _fetch_via_curl(str(exc.request.url), client, max_bytes, allow_private)
+            fallback = _fetch_via_curl(str(exc.request.url), client, max_bytes, allow_private, on_hop)
             if fallback is not None:
                 logger.info("collect_rss_curl_fallback_used", url=url)
                 return fallback

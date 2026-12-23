@@ -130,6 +130,88 @@ same two-row procedure, rating `Low`/`Very Low`.
 > disinfo registry), never invented; the labelled set is never used as a
 > scoring feature. Re-verify each MBFC page — ratings change over time.
 
+## Low tail for the spring 2027 attempt: `cats.calibration.add_low_tail`
+
+The January 2027 protocol (`docs/calibration.md` → *Data* → *Low tail*) grows
+the live low tail for the spring attempt with MBFC **Low** / **Very Low**
+sources *chosen by rating alone, before any scoring*, read by the maintainer
+and recorded with URL and date. Use this command for it, not the two-row
+procedure above. Maintainer guide, in Italian:
+[guida_coda_bassa.md](guida_coda_bassa.md).
+
+```bash
+# Dry run: writes nothing, prints one outcome per row.
+python -m cats.calibration.add_low_tail --candidates my_candidates.csv
+# Apply: appends to the three files below and logs every row.
+python -m cats.calibration.add_low_tail --candidates my_candidates.csv --apply
+```
+
+- **Input:** a hand-filled CSV with columns
+  `domain,name,mbfc_rating,mbfc_url,retrieved,site_url,rss_url,source_type`
+  (template `examples/low_tail_candidates_template.csv`, fake example
+  `examples/low_tail_candidates_example.csv`). `name`, `rss_url` and
+  `source_type` may be empty; an empty `rss_url` is looked up in the
+  homepage's `<link rel="alternate">`. A file that is not UTF-8, is empty or
+  lacks a required column stops the run with an Italian message.
+- **Rating:** only `Low` / `Very Low`, mapped by `label_from_ratings.map_label`
+  (30 / 10). A missing or other rating makes the row invalid; nothing is
+  inferred or corrected (letter case is normalised to the files' spelling).
+- **MBFC:** never requested. `mbfc_url` is only checked to be an MBFC address;
+  a `domain`, `site_url` or `rss_url` on MBFC is refused and a feed link on
+  MBFC found on a homepage is ignored. A redirect to MBFC is refused before
+  it is requested (`on_hop` in `collect_rss.fetch_feed`). The MBFC terms are
+  left to counsel.
+- **Four outcomes**, each reported and, with `--apply`, logged:
+  - `aggiungibile` / `aggiunta`;
+  - `già presente` — normalised host (lowercase, no `www.`, no trailing dot,
+    IDNA) in `labels.jsonl`, `ratings.csv` or `ratings_provenance.csv`; the
+    same feed (scheme ignored) as a row of `labels.jsonl`; or a repeat of an
+    earlier row of the same file;
+  - `saltata` — feed not fetchable, not parseable, or not given and not found
+    on the homepage;
+  - `non valida` — an input error to correct (incomplete row, malformed
+    domain, URL or date, a control character or line break in a field, a
+    rating other than Low / Very Low, a `name` already used by another
+    source).
+
+  Only `già presente` and `saltata` are exclusions in the protocol's sense.
+  `data/disinfo_sources.csv` is not read: a domain listed only there is
+  treated as new. A subdomain or parent domain of a present host is added
+  with a note, not skipped.
+- **Rating alone:** no score, signal, silence value or publishing frequency is
+  computed or shown, and rows keep the file order. The feed is fetched with
+  `collect_rss.fetch_feed` (refuses non-public addresses at every hop) and
+  parsed with `collect_rss.parse_feed`; as in the collector, an item counts
+  only if it has a date and a text, and no item date is shown, stored or
+  compared. Only the item count is printed, as information. Unlike
+  `research/feed_health_audit.py`, there is no `stale` outcome.
+- **Append-only, all or nothing:** `data/ratings.csv`,
+  `data/ratings_provenance.csv` (both CRLF, kept) and `data/labels.jsonl`
+  only get new lines at the end. The four appends (with the log) are undone
+  on any error, after checking all four files. `--apply` holds a lock,
+  `data/.add_low_tail.lock` (git-ignored), so two runs cannot overlap. A run
+  killed outright leaves it behind; the command then refuses to run, touches
+  nothing and prints the `git diff` / `git restore` steps to follow by hand.
+  A re-run on the same file adds nothing new. `data/Fonti_OSINT.csv` is not
+  touched, so — like the curated low tail above — these rows are not
+  reproduced by `label_from_ratings`.
+- **Log:** `data/low_tail_additions_log.csv` (`date,domain,outcome,reason`,
+  date in UTC), created on the first `--apply` and versioned. Sources dated
+  after 2026-09-30 are not scored in the January run.
+- **Open, for the maintainer:** when to start relative to counsel's answer on
+  the MBFC terms; how the private collector in `cats-snapshots` picks up new
+  `labels.jsonl` rows (not documented here). The guide suggests checking only
+  the source count of a later snapshot; whether that check is allowed before
+  the January run under the sign-off statement is left to the maintainer.
+  Also open: whether a feed "not parseable" or "not found" counts as the
+  protocol's "feed cannot be fetched", and
+  whether sources listed in the disinformation registry should be excluded
+  (a selection rule the protocol does not have).
+
+Note: when the SAFETY section above was written, `ratings.csv` held no Low /
+Very Low rows (the eight MBFC-rated low-tail outlets are only in
+`ratings_provenance.csv`). Rows added with `add_low_tail` are written to both.
+
 ## Pipeline (verified CLI sequence)
 
 Run from the repo root after editing the two CSVs:
