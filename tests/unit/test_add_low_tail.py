@@ -921,3 +921,72 @@ def test_redirect_to_mbfc_does_not_even_resolve_its_name(tmp_path, capsys, monke
     handler = lambda r: httpx.Response(302, headers={"location": "https://mediabiasfactcheck.com/f"})  # noqa: E731
     _run(tmp_path, _data_dir(tmp_path), _candidates(tmp_path, _row()), handler=handler, capsys=capsys)
     assert resolved == ["nuova.example"]
+
+
+# ── The message after an interruption matches what is on disk ───────────────
+DATA_FILES = ("ratings.csv", "ratings_provenance.csv", "labels.jsonl", mod.LOG_FILE)
+
+
+def _run_interrupted_at(k, tmp_path, data):
+    """Run --apply and raise Ctrl-C at the k-th line executed while writing. Returns (rc, reached)."""
+    seen = {"n": 0}
+
+    def tracer(frame, event, arg):
+        code = frame.f_code
+        if code.co_filename != mod.__file__ or code.co_name not in ("apply", "_append", "_exclusive"):
+            return None
+        if event == "line":
+            seen["n"] += 1
+            if seen["n"] == k:
+                raise KeyboardInterrupt
+        return tracer
+
+    old = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        rc = _apply_main(tmp_path, data)
+    finally:
+        sys.settrace(old)
+    return rc, seen["n"] >= k
+
+
+def test_message_is_true_wherever_the_run_is_interrupted(tmp_path, capsys):
+    outcomes = set()
+    for k in range(1, 1000):
+        root = tmp_path / str(k)
+        root.mkdir()
+        data = _data_dir(root)
+        before = _snapshot(data)
+        rc, reached = _run_interrupted_at(k, root, data)
+        captured = capsys.readouterr()
+        if not reached:
+            break
+        after = _snapshot(data)
+        unchanged = all(after.get(name) == before.get(name) for name in DATA_FILES)
+        if rc == 0:
+            outcomes.add("written")
+            assert "scritte per intero" in captured.out and captured.err == "", k
+            assert all(after[n].count(b"\n") == before.get(n, b"\n").count(b"\n") + 1 for n in DATA_FILES), k
+        else:
+            outcomes.add("not written")
+            assert rc == 2 and "non sono state aggiunte" in captured.err, k
+            assert unchanged, k
+    else:
+        pytest.fail("the run never completed")
+    assert outcomes == {"written", "not written"}
+
+
+def test_error_releasing_the_lock_after_the_write_is_reported_as_written(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    real = Path.unlink
+
+    def locked(self, *a, **kw):
+        if self.name == mod.LOCK_FILE:
+            raise PermissionError("in use")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 0 and err == "" and "scritte per intero" in out
+    assert mod.LOCK_FILE in out and "senza usare git restore" in out  # the lock stayed: say how to remove it
+    assert len(_log_rows(data)) == 1 and "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
