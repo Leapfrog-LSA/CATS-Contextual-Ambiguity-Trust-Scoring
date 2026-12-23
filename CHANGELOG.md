@@ -100,6 +100,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   23 December; the roadmap marks the item done, records that 1.12.0 is
   published, and notes that the `gdpr-compliant-ai` topic still repeats the
   old claim. Documentation only.
+- **`CLAUDE.md`: test counts brought up to date.** With no env vars the suite
+  now collects 826 tests and `tests/unit/` gives 804 passed, 5 skipped (four
+  need `gradio`, one is a deliberate schema skip); the file still said 520
+  and 499 passed, 4 skipped. Documentation only.
 
 ### Fixed
 - **Low-tail intake command: an ignored hangup stays ignored**
