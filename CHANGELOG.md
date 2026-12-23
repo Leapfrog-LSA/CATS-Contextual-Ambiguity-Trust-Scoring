@@ -8,6 +8,38 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.12.0] — 2026-12-23
+
+Output-transparency and measurement release.
+- **Results say more about how they were measured:** whether `silence` was
+  observable, whether `coherence` fell back from SBERT to NER, whether the
+  popularity table is loaded, and where to send feedback on a score.
+- **Measurement:** bootstrap intervals and paired comparisons in the eval
+  harness, per-source diagnostics in calibration datasets, and an exploratory
+  baseline comparison. On the current 53-source holdout the score beats
+  `silence` alone on concordance but is not demonstrably better than a
+  timestamp rule.
+- **January 2027 recalibration:** a draft validation protocol, a proposed (not
+  adopted) addition on baselines, and the list of candidate changes. All are
+  awaiting the maintainer's decisions.
+- **Documentation and data:** related-work draft, NewsGuard criteria
+  comparison, catalogue diff against the watchlist, `blind_panel` provenance
+  for human labels, snapshot download from the private data repository.
+
+No change to signals, weights or bands (ENGINE 1.4). Scores stay ordinal,
+not calibrated probabilities (WP 4.1/4.3).
+
+**Upgrading a deployment:**
+- **Responses gain fields, none is removed:** `/evaluate` and `/batch` add
+  `coherence_backend` and `domain_popularity`. A client that rejects unknown
+  fields must be updated.
+- **The `/explain` disclaimer text changed.** Its opening sentence is the
+  same; a client that matches the full string must be updated.
+- **Dependencies:** the minimum versions rise to fastapi 0.165.0, sqlalchemy
+  2.1.9, redis 8.2.0 and prometheus-client 0.26.0. Rebuild the image
+  (`docker compose build`) or reinstall from `requirements.txt`.
+- **Database:** no new migrations.
+
 ### Added
 - **Baseline comparison** (`research/baseline_comparison.py`,
   `docs/baseline_comparison_2026-12.md`). An evaluation-only script that
@@ -227,6 +259,11 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - **Cost:** about +12% snapshot size.
   - **Personal data:** a question about the pseudonymous IDs is added to
     `DATA_LICENSE` §3 (e).
+- **Dependency minimums raised** (Dependabot): fastapi `>=0.165.0`,
+  sqlalchemy `>=2.1.9`, redis `>=8.2.0`, prometheus-client `>=0.26.0`
+  (`requirements.txt`) and pytest-asyncio `>=1.5.0` (`requirements-dev.txt`).
+  The upper bounds are unchanged. CI already installed versions at or above
+  these minimums, so the tested code is the same.
 
 ### Fixed
 - **The `SessionStart` hook skipped the install on a fresh cloud container.**

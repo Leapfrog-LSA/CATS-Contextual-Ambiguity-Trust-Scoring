@@ -6,8 +6,8 @@ Only the latest released version receives security fixes.
 
 | Version | Supported |
 |---|---|
-| 1.11.x | ✅ |
-| < 1.11 | ❌ |
+| 1.12.x | ✅ |
+| < 1.12 | ❌ |
 
 ## Reporting a vulnerability
 
