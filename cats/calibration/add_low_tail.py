@@ -825,8 +825,10 @@ def _exclusive(data_dir: Path, log_path: Path) -> Iterator[Path]:
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_APPEND, 0o666)
     except FileExistsError:
         raise InputError(_lock_message(lock, log_path)) from None
+    recorded = False
     try:
         _held[lock] = fd  # kept open for the whole run: see _held
+        recorded = True
         try:
             _add_to_lock(lock, f"{LOCK_START}{datetime.now(timezone.utc).isoformat(timespec='seconds')}")
         except BaseException:
@@ -842,11 +844,8 @@ def _exclusive(data_dir: Path, log_path: Path) -> Iterator[Path]:
         _release(lock)
     finally:
         _close_held(lock)  # an undo that failed keeps the lock file, not the descriptor
-        if lock not in _held:
-            try:
-                os.close(fd)  # interrupted before it was recorded; normally closed already
-            except OSError:
-                pass
+        if not recorded:  # interrupted before it was recorded: nothing else will close it
+            os.close(fd)
 
 
 @dataclass

@@ -1337,3 +1337,47 @@ def test_a_closed_stdout_is_not_an_error(tmp_path, capsys, monkeypatch):
     assert rc == 0
     assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
     assert not (data / mod.LOCK_FILE).exists()
+
+
+def test_the_lock_descriptor_is_closed_exactly_once(tmp_path, capsys, monkeypatch):
+    # A second close would hit whatever file had taken the same number in the meantime.
+    data = _data_dir(tmp_path)
+    opened, closed = [], []
+    real_open, real_close = os.open, os.close
+
+    def recording_open(path, *a, **kw):
+        fd = real_open(path, *a, **kw)
+        if str(path).endswith(mod.LOCK_FILE):
+            opened.append(fd)
+        return fd
+
+    def recording_close(fd):
+        closed.append(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(mod.os, "open", recording_open)
+    monkeypatch.setattr(mod.os, "close", recording_close)
+    assert _apply_main(tmp_path, data) == 0
+    assert len(opened) == 1 and closed.count(opened[0]) == 1
+
+
+def test_a_stop_before_the_lock_is_recorded_still_closes_its_descriptor(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    opened = []
+    real_open = os.open
+
+    def recording_open(path, *a, **kw):
+        fd = real_open(path, *a, **kw)
+        opened.append(fd)
+        return fd
+
+    class Refusing(dict):
+        def __setitem__(self, key, value):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(mod.os, "open", recording_open)
+    monkeypatch.setattr(mod, "_held", Refusing())
+    assert _apply_main(tmp_path, data) == 2
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        os.fstat(opened[0])

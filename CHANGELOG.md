@@ -122,8 +122,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - If nobody reads the output (`| head -0`, a full disk) once the rows are
     written, the command says so on the error stream and ends normally
     instead of with a traceback or exit code 120. The report is flushed
-    before the command returns, so this also holds with buffered output.
-  - A stop while the lock is being created no longer leaves the lock behind.
+    before the command returns, so this also holds with buffered output,
+    as long as the error stream can still be written.
+  - A stop while the lock's first line is being written no longer leaves
+    the lock behind.
   - Tests pin that the note counts only at the very end of the lock and that
     each file is synced before the note is written.
   - No score, band or weight changes; the data files are untouched.
