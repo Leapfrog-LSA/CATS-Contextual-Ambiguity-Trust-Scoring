@@ -150,7 +150,8 @@ banda cambiato.
   metodo di allineamento è ancora da decidere: le due copie divergono su 55
   fonti del registro etichettato.
 - **Rimandati:** consulenza legale e decisione sui testi già raccolti.
-- **Non si fa:** la correzione della descrizione del repository.
+- **Non si fa:** la correzione della descrizione del repository. *(Decisione
+  rivista il 23 dicembre: la descrizione è stata corretta, vedi sotto.)*
 
 ## Aggiornamento di dicembre (2 dicembre): confronto con le baseline
 
@@ -220,6 +221,12 @@ crea la GitHub Release.
   pytest-asyncio).
 - **Repository:** nessuna PR aperta al 23 dicembre; la cancellazione
   automatica dei rami dopo il merge è attiva.
+- **Pubblicata:** la v1.12.0 è su GitHub e su PyPI dal 23 dicembre.
+- **Descrizione del repository corretta dal maintainer (23 dicembre).** Non
+  dichiara più la conformità: dice "Designed with GDPR and EU AI Act in mind;
+  no legal compliance assessment completed", in inglese e in italiano. Il
+  README ha la stessa frase in italiano sotto il motto. Resta l'argomento
+  (*topic*) `gdpr-compliant-ai`, che ripete la vecchia affermazione.
 - **Ancora aperto prima del 12 gennaio:** firma e data del protocollo di
   validazione, decisione sui requisiti proposti il 2 dicembre, ampliamento
   della coda bassa viva (8 fonti al 30 settembre), 0 etichette umane.
@@ -257,8 +264,9 @@ Legenda: **S** / **M** / **L** = sforzo piccolo / medio / grande.
 - [ ] Esportare il PDF del whitepaper v1.1, depositarlo su Zenodo, poi inserire
   il concept DOI in `CITATION.cff` e il badge nel README — **S** — umano
   ([`zenodo_deposit_checklist.md`](zenodo_deposit_checklist.md)).
-- [ ] Correggere la descrizione del repo su GitHub, che dice ancora "GDPR & EU
-  AI Act compliant" — **S** — umano.
+- [x] Correggere la descrizione del repo su GitHub, che diceva "GDPR & EU AI
+  Act compliant" — **S** — fatto dal maintainer il 23 dicembre. Resta da
+  togliere l'argomento `gdpr-compliant-ai`.
 - [x] ~~Verificare che l'indirizzo email di contatto riceva davvero~~ — superato (novembre): l'indirizzo è stato tolto da tutti i documenti; le segnalazioni passano da GitHub (`SECURITY.md`).
 - [x] Far funzionare `alembic upgrade head` dentro l'immagine Docker (falliva
   con "No module named 'cats'") — **S** — `prepend_sys_path` in `alembic.ini`,
@@ -463,8 +471,9 @@ Legenda: **S** / **M** / **L** = sforzo piccolo / medio / grande.
   CATS senza extra ottiene un sistema peggiore di quello documentato.
 - **Normativo:** la classificazione EU AI Act non è determinata. L'uso in
   ambito forze dell'ordine, migrazione o giustizia può farlo rientrare
-  nell'alto rischio. Affermazioni di conformità non verificate (descrizione del
-  repo, TLS) sono un rischio legale e reputazionale.
+  nell'alto rischio. Affermazioni di conformità non verificate (l'argomento
+  `gdpr-compliant-ai` del repo, TLS) sono un rischio legale e reputazionale;
+  la descrizione del repo è stata corretta il 23 dicembre.
 - **Diritti sui dati:** gli snapshot pubblici ridistribuiscono testi di feed di
   terzi. La questione è ora documentata in bozza in `NOTICE.md` e
   `DATA_LICENSE` (con l'inventario dei testi e i segnali di riserva TDM), ma
