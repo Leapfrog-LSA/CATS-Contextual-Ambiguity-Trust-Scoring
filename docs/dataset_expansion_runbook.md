@@ -188,7 +188,8 @@ python -m cats.calibration.add_low_tail --candidates my_candidates.csv --apply
 - **Append-only, all or nothing:** `data/ratings.csv`,
   `data/ratings_provenance.csv` (both CRLF, kept) and `data/labels.jsonl`
   only get new lines at the end. The four appends (with the log) are undone
-  on any error, after checking all four files. `--apply` holds a lock,
+  on any error (a target that cannot be synced to disk is not an error),
+  after checking all four files. `--apply` holds a lock,
   `data/.add_low_tail.lock` (git-ignored), so two runs cannot overlap. A run
   killed outright leaves it behind; the command then refuses to run, touches
   nothing and prints the `git diff` / `git restore` steps to follow by hand.

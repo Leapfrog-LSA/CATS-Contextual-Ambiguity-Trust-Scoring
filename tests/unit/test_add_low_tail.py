@@ -1069,3 +1069,315 @@ def test_ctrl_c_while_the_report_is_printed_says_the_rows_are_written(tmp_path, 
     monkeypatch.setattr(mod, "render", lambda *a, **kw: (_ for _ in ()).throw(KeyboardInterrupt()))
     rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
     assert rc == 0 and err == "" and "scritte per intero" in out and mod.LOCK_FILE not in out
+
+
+# ── Hardening after the last review of the lock note ─────────────────────────
+def _leftover_lock(tmp_path, capsys, content: bytes):
+    """The steps printed by the next run when a lock with ``content`` was left behind."""
+    data = _data_dir(tmp_path)
+    (data / mod.LOCK_FILE).write_bytes(content)
+    before = _snapshot(data)
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2 and _snapshot(data) == before
+    return err
+
+
+_OWN_LOCK = f"{mod.LOCK_START}2026-12-23T10:00:00+00:00; fonti che stava aggiungendo: nuova.example"
+
+
+def test_a_complete_lock_of_our_own_asks_only_to_delete_it(tmp_path, capsys):
+    err = _leftover_lock(tmp_path, capsys, (_OWN_LOCK + mod.WRITTEN_NOTE).encode())
+    assert "cancella solo" in err and "toglile" not in err
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        (_OWN_LOCK + mod.WRITTEN_NOTE + "\n").encode(),  # the note is not the last thing
+        (_OWN_LOCK + mod.WRITTEN_NOTE + " ").encode(),
+        (_OWN_LOCK + mod.WRITTEN_NOTE + "; fonti che stava aggiungendo: altra.example").encode(),
+        (_OWN_LOCK + mod.WRITTEN_NOTE[:-1]).encode(),  # cut short
+        mod.WRITTEN_NOTE.encode(),  # not begun the way the command begins it
+        b"\xef\xbb\xbf" + (_OWN_LOCK + mod.WRITTEN_NOTE).encode(),
+        b"\xff\xfe" + mod.WRITTEN_NOTE.encode(),
+        ("altro " + _OWN_LOCK + mod.WRITTEN_NOTE).encode(),
+        (_OWN_LOCK + mod.WRITTEN_NOTE + mod.WRITTEN_NOTE).encode(),  # the note twice
+        (mod.LOCK_START + mod.WRITTEN_NOTE).encode(),  # no timestamp, no sources
+        (mod.LOCK_START + "2026-12-23T10:00:00+00:00" + mod.WRITTEN_NOTE).encode(),  # no sources
+        _OWN_LOCK.encode() + b"\xff" + mod.WRITTEN_NOTE.encode(),  # not valid text, among the sources
+    ],
+)
+def test_the_note_counts_only_at_the_end_of_a_lock_we_wrote(tmp_path, capsys, content):
+    err = _leftover_lock(tmp_path, capsys, content)
+    assert "toglile" in err and "cancella solo" not in err
+
+
+def test_a_symlinked_lock_is_never_trusted(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    target = tmp_path / "elsewhere.lock"
+    target.write_text(_OWN_LOCK + mod.WRITTEN_NOTE, encoding="utf-8")
+    (data / mod.LOCK_FILE).symlink_to(target)
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2 and "toglile" in err and "cancella solo" not in err
+
+
+def test_every_file_is_synced_before_the_lock_says_complete(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    seen = []
+    real = os.fsync
+
+    def recording(fd):
+        seen.append((data / mod.LOCK_FILE).read_text(encoding="utf-8"))
+        real(fd)
+
+    monkeypatch.setattr(mod.os, "fsync", recording)
+    assert _apply_main(tmp_path, data) == 0
+    assert len(seen) == 4  # the three data files and the log
+    assert not any(mod.WRITTEN_NOTE in text for text in seen)
+
+
+@pytest.mark.parametrize("name", ["EINVAL", "ENOTSUP", "ENOSYS"])
+def test_a_file_that_cannot_be_synced_is_still_written(tmp_path, capsys, monkeypatch, name):
+    import errno
+
+    data = _data_dir(tmp_path)
+
+    def unsupported(fd):
+        raise OSError(getattr(errno, name), "sync not supported")
+
+    monkeypatch.setattr(mod.os, "fsync", unsupported)
+    assert _apply_main(tmp_path, data) == 0
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+    assert not (data / mod.LOCK_FILE).exists()
+
+
+def test_a_real_sync_error_still_undoes_everything(tmp_path, capsys, monkeypatch):
+    import errno
+
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    calls = {"n": 0}
+
+    def failing(fd):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(mod.os, "fsync", failing)
+    assert _apply_main(tmp_path, data) == 2
+    assert _snapshot(data) == before
+
+
+def test_a_lock_replaced_by_another_run_is_neither_written_nor_removed(tmp_path, capsys, monkeypatch):
+    # Against the instructions, someone deletes the live lock and a second run creates its own.
+    data = _data_dir(tmp_path)
+    lock = data / mod.LOCK_FILE
+    other = f"{mod.LOCK_START}altra applicazione"
+    real, calls = mod._append, {"n": 0}
+
+    def swapping(path, text):
+        real(path, text)
+        calls["n"] += 1
+        if calls["n"] == 2:
+            lock.unlink()
+            lock.write_text(other, encoding="utf-8")
+
+    monkeypatch.setattr(mod, "_append", swapping)
+    rc, out = _run(tmp_path, data, _candidates(tmp_path, _row()), apply=True, capsys=capsys)
+    assert rc == 0 and "AGGIUNTA" in out
+    assert lock.read_text(encoding="utf-8") == other  # no note of ours in it, and still there
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_lock_deleted_before_the_writes_stops_the_run(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    real = mod.evaluate
+
+    def deleting(*a):
+        (data / mod.LOCK_FILE).unlink()
+        return real(*a)
+
+    monkeypatch.setattr(mod, "evaluate", deleting)
+    before = {k: v for k, v in _snapshot(data).items()}
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2 and "tolto o sostituito" in err and "non scrivo nulla" in err
+    assert _snapshot(data) == before
+    assert (data / mod.LOCK_FILE) not in mod._held  # the descriptor is closed and forgotten
+
+
+def test_no_descriptor_is_left_open_after_a_run(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    lock = data / mod.LOCK_FILE
+    assert _apply_main(tmp_path, data) == 0 and lock not in mod._held
+    lock.write_text("x", encoding="utf-8")
+    assert _apply_main(tmp_path, data, domain="altra.example") == 2 and lock not in mod._held
+
+
+@pytest.mark.parametrize("unbuffered", [False, True])
+def test_output_nobody_reads_does_not_turn_a_finished_write_into_a_failure(tmp_path, unbuffered):
+    # `... --apply | head -0`: the report cannot be printed, but the rows are written.
+    # Buffered output fails only when it is flushed, unbuffered output at the first print: both must end well.
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
+    if unbuffered:
+        env["PYTHONUNBUFFERED"] = "1"
+    data = _data_dir(tmp_path)
+    cand = _candidates(tmp_path, _row())
+    script = (
+        "import sys, httpx\n"
+        "import cats.calibration.add_low_tail as mod\n"
+        "from datetime import date\n"
+        f"RSS = {RSS!r}\n"
+        "def fetch(url):\n"
+        "    t = httpx.MockTransport(lambda r: httpx.Response(200, text=RSS))\n"
+        "    with httpx.Client(transport=t) as c:\n"
+        "        return mod.guarded_fetch(url, c)\n"
+        "today = date.fromisoformat(sys.argv.pop())\n"
+        "sys.exit(mod.main(sys.argv[1:], fetch=fetch, today=today))\n"
+    )
+    argv = [sys.executable, "-c", script, "--candidates", str(cand), "--data-dir", str(data), "--apply"]
+    read_end, write_end = os.pipe()
+    os.close(read_end)  # nobody will read
+    try:
+        done = subprocess.run(
+            argv + [TODAY.isoformat()], stdout=write_end, stderr=subprocess.PIPE, timeout=120, env=env
+        )
+    finally:
+        os.close(write_end)
+    err = done.stderr.decode("utf-8", "replace")
+    assert done.returncode == 0, err
+    assert "Traceback" not in err and "scritte per intero" in err
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+    assert not (data / mod.LOCK_FILE).exists()
+
+
+def test_a_real_lock_left_by_a_finished_run_matches_what_is_trusted(tmp_path, capsys, monkeypatch):
+    # The pattern that is trusted must be the text a real run writes, also with several sources.
+    data = _data_dir(tmp_path)
+    monkeypatch.setattr(mod, "_release", lambda lock: mod._close_held(lock))  # as if the lock could not be removed
+    cand = _candidates(tmp_path, _row(), _row("altra.example", name="Altra", rss_url="https://altra.example/feed"))
+    rc, out = _run(tmp_path, data, cand, apply=True, capsys=capsys)
+    assert rc == 0 and out.count("AGGIUNTA") == 2
+    monkeypatch.undo()
+    assert mod._OWN_COMPLETE_LOCK.fullmatch((data / mod.LOCK_FILE).read_text(encoding="utf-8"))
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row("terza.example")), capsys, apply=True)
+    assert rc == 2 and "cancella solo" in err and "toglile" not in err
+
+
+@pytest.mark.parametrize("exc", [KeyboardInterrupt, OSError])
+def test_a_stop_while_the_lock_is_being_created_does_not_leave_it(tmp_path, capsys, monkeypatch, exc):
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    real = mod._add_to_lock
+
+    def stopped(lock, text):
+        real(lock, text[:3])
+        raise exc("stop")
+
+    monkeypatch.setattr(mod, "_add_to_lock", stopped)
+    assert _apply_main(tmp_path, data) == 2
+    assert _snapshot(data) == before  # no lock left behind: the next run is not refused
+    assert (data / mod.LOCK_FILE) not in mod._held
+
+
+def test_the_lock_descriptor_is_closed_even_when_the_lock_file_must_stay(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    fds = []
+    real_open = os.open
+
+    def recording(path, *a, **kw):
+        fd = real_open(path, *a, **kw)
+        if str(path).endswith(mod.LOCK_FILE):
+            fds.append(fd)
+        return fd
+
+    monkeypatch.setattr(mod.os, "open", recording)
+    _killed_after(monkeypatch, tmp_path, data, 2)  # an undo that fails: the lock file is kept
+    assert len(fds) == 1 and (data / mod.LOCK_FILE).exists()
+    with pytest.raises(OSError):
+        os.fstat(fds[0])
+
+
+def test_stdout_of_a_calling_program_is_never_redirected(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    theirs = tmp_path / "their_output.txt"
+    fd = os.open(theirs, os.O_WRONLY | os.O_CREAT)
+
+    class Broken:
+        """A stream of the calling program, on a real descriptor, that cannot be written."""
+
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def fileno(self):  # other code may ask (argparse does, for colours): it must still not be redirected
+            return fd
+
+        def isatty(self):
+            return False
+
+    try:
+        monkeypatch.setattr(sys, "stdout", Broken())
+        rc = _apply_main(tmp_path, data)
+        monkeypatch.undo()
+        assert rc == 0 and "scritte per intero" in capsys.readouterr().err
+        assert os.path.samestat(os.fstat(fd), os.stat(theirs))  # still their file, not the null device
+    finally:
+        os.close(fd)
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_closed_stdout_is_not_an_error(tmp_path, capsys, monkeypatch):
+    # `... --apply >&-`: Python sets sys.stdout to None and print() does nothing.
+    data = _data_dir(tmp_path)
+    monkeypatch.setattr(sys, "stdout", None)
+    rc = _apply_main(tmp_path, data)
+    monkeypatch.undo()
+    assert rc == 0
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+    assert not (data / mod.LOCK_FILE).exists()
+
+
+def test_the_lock_descriptor_is_closed_exactly_once(tmp_path, capsys, monkeypatch):
+    # A second close would hit whatever file had taken the same number in the meantime.
+    data = _data_dir(tmp_path)
+    opened, closed = [], []
+    real_open, real_close = os.open, os.close
+
+    def recording_open(path, *a, **kw):
+        fd = real_open(path, *a, **kw)
+        if str(path).endswith(mod.LOCK_FILE):
+            opened.append(fd)
+        return fd
+
+    def recording_close(fd):
+        closed.append(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(mod.os, "open", recording_open)
+    monkeypatch.setattr(mod.os, "close", recording_close)
+    assert _apply_main(tmp_path, data) == 0
+    assert len(opened) == 1 and closed.count(opened[0]) == 1
+
+
+def test_a_stop_before_the_lock_is_recorded_still_closes_its_descriptor(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    opened = []
+    real_open = os.open
+
+    def recording_open(path, *a, **kw):
+        fd = real_open(path, *a, **kw)
+        opened.append(fd)
+        return fd
+
+    class Refusing(dict):
+        def __setitem__(self, key, value):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(mod.os, "open", recording_open)
+    monkeypatch.setattr(mod, "_held", Refusing())
+    assert _apply_main(tmp_path, data) == 2
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        os.fstat(opened[0])

@@ -67,6 +67,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import errno
 import io
 import json
 import os
@@ -96,6 +97,7 @@ LOG_FILE = "low_tail_additions_log.csv"
 LOCK_FILE = ".add_low_tail.lock"  # exists only while --apply is running, or after it was killed
 # Last words of a lock whose run finished writing.
 WRITTEN_NOTE = "; scrittura completata: le righe sono state scritte per intero"
+LOCK_START = "avviata "
 TEMPLATE = "examples/low_tail_candidates_template.csv"
 
 #: Columns of the hand-filled candidates file. ``name``, ``rss_url`` and
@@ -632,14 +634,72 @@ def _append(path: Path, text: str) -> None:
         with path.open("ab", buffering=0) as f:
             while data:
                 data = data[f.write(data) :]
-            os.fsync(f.fileno())  # on disk before the lock can say so, even if the power goes
+            try:
+                os.fsync(f.fileno())  # on disk before the lock can say so, even if the power goes
+            except OSError as exc:
+                # Some targets cannot sync at all: the write itself succeeded, so go on. Any other error is real.
+                if exc.errno not in _NO_SYNC:
+                    raise
+
+
+#: A lock exactly as a finished run leaves it: start, the sources it was adding, the note, nothing else.
+_OWN_COMPLETE_LOCK = re.compile(
+    re.escape(LOCK_START) + r"[0-9T:+.\-]+; fonti che stava aggiungendo: [^;\n]+" + re.escape(WRITTEN_NOTE)
+)
+
+#: errno values of a file that cannot be synced to disk (not a failed write).
+_NO_SYNC = frozenset(getattr(errno, name) for name in ("EINVAL", "ENOTSUP", "ENOSYS") if hasattr(errno, name))
+
+#: The lock files this process created, each with the descriptor it keeps open
+#: on it: notes are written through the descriptor, so they can never land in a
+#: lock that someone deleted and another run created again under the same name.
+_held: Dict[Path, int] = {}
+
+
+def _lock_is_ours(lock: Path) -> bool:
+    """Whether the file now at ``lock`` is the one this run created (True for a lock the caller made itself)."""
+    fd = _held.get(lock)
+    if fd is None:
+        return True
+    try:
+        mine, there = os.fstat(fd), os.lstat(lock)
+    except OSError:
+        return False
+    return (mine.st_dev, mine.st_ino) == (there.st_dev, there.st_ino)
+
+
+def _add_to_lock(lock: Path, text: str) -> None:
+    fd = _held.get(lock)
+    if fd is None:  # a lock the caller made itself
+        with lock.open("a", encoding="utf-8") as f:
+            f.write(text)
+        return
+    data = text.encode("utf-8")
+    while data:
+        data = data[os.write(fd, data) :]
+
+
+def _release(lock: Path) -> None:
+    """Remove the lock, but only if it is still the file this run created."""
+    ours = _lock_is_ours(lock)
+    _close_held(lock)  # first: Windows cannot remove a file that is open
+    if ours:
+        lock.unlink(missing_ok=True)
+
+
+def _close_held(lock: Path) -> None:
+    fd = _held.get(lock)
+    if fd is not None:
+        try:
+            os.close(fd)
+        finally:
+            _held.pop(lock, None)
 
 
 def _note_written(lock: Path) -> None:
     """Say in the lock, while it is still ours, that nothing is left halfway: it may outlive the run."""
     try:
-        with lock.open("a", encoding="utf-8") as f:
-            f.write(WRITTEN_NOTE)
+        _add_to_lock(lock, WRITTEN_NOTE)
     except OSError:
         pass  # only a note: without it the usual, more cautious steps are shown
 
@@ -691,11 +751,16 @@ class UndoFailed(Exception):
 
 def _repair_steps(lock: Path, log_path: Path) -> str:
     try:
-        text = lock.read_text(encoding="utf-8", errors="replace")
+        raw = lock.read_bytes()
     except OSError:
-        text = ""
+        raw = b""
+    text = raw.decode("utf-8", errors="replace")
     note = _CONTROL_RE.sub(" ", text).strip()[:500]
-    if text.endswith(WRITTEN_NOTE):
+    # The note counts only in a lock this command wrote from start to end: a plain file, valid text, begun the
+    # usual way, with the sources it was adding and the note once, as the last thing.
+    own = _OWN_COMPLETE_LOCK.fullmatch(text) is not None and "\ufffd" not in text
+    own = own and lock.is_file() and not lock.is_symlink()
+    if own:
         return (
             f"Appunto lasciato dall'applicazione precedente: {note}\n"
             "Quell'applicazione aveva finito: le sue righe sono valide e vanno tenute.\n"
@@ -757,21 +822,30 @@ def _exclusive(data_dir: Path, log_path: Path) -> Iterator[Path]:
     """
     lock = data_dir / LOCK_FILE
     try:
-        with lock.open("x", encoding="utf-8") as f:
-            f.write(f"avviata {datetime.now(timezone.utc).isoformat(timespec='seconds')}")
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_APPEND, 0o666)
     except FileExistsError:
         raise InputError(_lock_message(lock, log_path)) from None
-    except OSError:
-        lock.unlink(missing_ok=True)  # e.g. disk full: created, but nothing else was touched
-        raise
+    recorded = False
     try:
-        yield lock
-    except UndoFailed:
-        raise
-    except BaseException:
-        lock.unlink(missing_ok=True)
-        raise
-    lock.unlink(missing_ok=True)
+        _held[lock] = fd  # kept open for the whole run: see _held
+        recorded = True
+        try:
+            _add_to_lock(lock, f"{LOCK_START}{datetime.now(timezone.utc).isoformat(timespec='seconds')}")
+        except BaseException:
+            _release(lock)  # disk full, or interrupted: created, but nothing else was touched
+            raise
+        try:
+            yield lock
+        except UndoFailed:
+            raise
+        except BaseException:
+            _release(lock)
+            raise
+        _release(lock)
+    finally:
+        _close_held(lock)  # an undo that failed keeps the lock file, not the descriptor
+        if not recorded:  # interrupted before it was recorded: nothing else will close it
+            os.close(fd)
 
 
 @dataclass
@@ -828,9 +902,13 @@ def apply(
         for path, lines, header in planned
     ]
     if lock is not None:
+        if not _lock_is_ours(lock):
+            raise InputError(
+                f"il file {lock} è stato tolto o sostituito mentre il comando lavorava: non scrivo nulla. "
+                "Controlla che non sia in corso un'altra applicazione, poi rilancia."
+            )
         domains = ", ".join(v.domain for v in verdicts if v.outcome == ADDABLE) or "nessuna"
-        with lock.open("a", encoding="utf-8") as f:
-            f.write(f"; fonti che stava aggiungendo: {domains}")
+        _add_to_lock(lock, f"; fonti che stava aggiungendo: {domains}")
     progress = progress or Progress()
     try:
         for w in writes:
@@ -899,13 +977,35 @@ def _error(message: str) -> int:
 def _written_anyway(lock: Path, exc: BaseException) -> int:
     """The run stopped after the last append: the rows are there, so do not say they are not."""
     why = "interrotto" if isinstance(exc, KeyboardInterrupt) else f"{type(exc).__name__}: {exc}"
-    print(
+    text = (
         f"Il comando si è fermato ({why}) quando aveva già finito di scrivere: le righe nuove e quelle del "
         "registro sono state scritte per intero. Non serve rilanciare; se lo fai, non si creano doppioni."
     )
     if os.path.lexists(lock):
-        print(f"È rimasto il file {lock}: se nessun altro comando è in corso, cancellalo senza usare git restore.")
+        text += f"\nÈ rimasto il file {lock}: se nessun altro comando è in corso, cancellalo senza usare git restore."
+    try:
+        print(text)
+        sys.stdout.flush()
+    except OSError:
+        # Nobody is reading the output (a closed pipe, a full disk): the rows are written all the same.
+        _silence_stdout()
+        try:
+            print(text, file=sys.stderr)
+        except OSError:
+            pass
     return 0
+
+
+def _silence_stdout() -> None:
+    """Point stdout at nothing, so the interpreter does not fail again when it flushes it on exit."""
+    if sys.stdout is not sys.__stdout__:
+        return  # a stream the calling program put there: leave its file alone
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+    except (OSError, ValueError, AttributeError):
+        pass  # no real file behind stdout (a test, an embedding program): nothing to redirect
 
 
 def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today: Optional[date] = None) -> int:
@@ -961,6 +1061,9 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
                 f"Le fonti aggiunte oggi sono successive al {JANUARY_DATA_CUTOFF.isoformat()}: "
                 "non entrano nel giudizio di gennaio 2027."
             )
+        # Now, not when the interpreter exits: a report that cannot be delivered must be handled here.
+        if sys.stdout is not None:  # None when the caller closed it (`>&-`): then there is nothing to deliver
+            sys.stdout.flush()
         return 0
     except InputError as exc:
         return _error(str(exc))
