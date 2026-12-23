@@ -1101,6 +1101,10 @@ def test_a_complete_lock_of_our_own_asks_only_to_delete_it(tmp_path, capsys):
         b"\xef\xbb\xbf" + (_OWN_LOCK + mod.WRITTEN_NOTE).encode(),
         b"\xff\xfe" + mod.WRITTEN_NOTE.encode(),
         ("altro " + _OWN_LOCK + mod.WRITTEN_NOTE).encode(),
+        (_OWN_LOCK + mod.WRITTEN_NOTE + mod.WRITTEN_NOTE).encode(),  # the note twice
+        (mod.LOCK_START + mod.WRITTEN_NOTE).encode(),  # no timestamp, no sources
+        (mod.LOCK_START + "2026-12-23T10:00:00+00:00" + mod.WRITTEN_NOTE).encode(),  # no sources
+        _OWN_LOCK.encode() + b"\xff" + mod.WRITTEN_NOTE.encode(),  # not valid text, among the sources
     ],
 )
 def test_the_note_counts_only_at_the_end_of_a_lock_we_wrote(tmp_path, capsys, content):
@@ -1242,5 +1246,83 @@ def test_output_nobody_reads_does_not_turn_a_finished_write_into_a_failure(tmp_p
     err = done.stderr.decode("utf-8", "replace")
     assert done.returncode == 0, err
     assert "Traceback" not in err and "scritte per intero" in err
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+    assert not (data / mod.LOCK_FILE).exists()
+
+
+def test_a_real_lock_left_by_a_finished_run_matches_what_is_trusted(tmp_path, capsys, monkeypatch):
+    # The pattern that is trusted must be the text a real run writes, also with several sources.
+    data = _data_dir(tmp_path)
+    monkeypatch.setattr(mod, "_release", lambda lock: mod._close_held(lock))  # as if the lock could not be removed
+    cand = _candidates(tmp_path, _row(), _row("altra.example", name="Altra", rss_url="https://altra.example/feed"))
+    rc, out = _run(tmp_path, data, cand, apply=True, capsys=capsys)
+    assert rc == 0 and out.count("AGGIUNTA") == 2
+    monkeypatch.undo()
+    assert mod._OWN_COMPLETE_LOCK.fullmatch((data / mod.LOCK_FILE).read_text(encoding="utf-8"))
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row("terza.example")), capsys, apply=True)
+    assert rc == 2 and "cancella solo" in err and "toglile" not in err
+
+
+@pytest.mark.parametrize("exc", [KeyboardInterrupt, OSError])
+def test_a_stop_while_the_lock_is_being_created_does_not_leave_it(tmp_path, capsys, monkeypatch, exc):
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    real = mod._add_to_lock
+
+    def stopped(lock, text):
+        real(lock, text[:3])
+        raise exc("stop")
+
+    monkeypatch.setattr(mod, "_add_to_lock", stopped)
+    assert _apply_main(tmp_path, data) == 2
+    assert _snapshot(data) == before  # no lock left behind: the next run is not refused
+    assert (data / mod.LOCK_FILE) not in mod._held
+
+
+def test_the_lock_descriptor_is_closed_even_when_the_lock_file_must_stay(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    fds = []
+    real_open = os.open
+
+    def recording(path, *a, **kw):
+        fd = real_open(path, *a, **kw)
+        if str(path).endswith(mod.LOCK_FILE):
+            fds.append(fd)
+        return fd
+
+    monkeypatch.setattr(mod.os, "open", recording)
+    _killed_after(monkeypatch, tmp_path, data, 2)  # an undo that fails: the lock file is kept
+    assert len(fds) == 1 and (data / mod.LOCK_FILE).exists()
+    with pytest.raises(OSError):
+        os.fstat(fds[0])
+
+
+def test_stdout_of_a_calling_program_is_never_redirected(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+
+    class Broken:
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def fileno(self):
+            raise AssertionError("the caller's stream must not be touched")
+
+    monkeypatch.setattr(sys, "stdout", Broken())
+    rc = _apply_main(tmp_path, data)
+    monkeypatch.undo()
+    assert rc == 0 and "scritte per intero" in capsys.readouterr().err
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_closed_stdout_is_not_an_error(tmp_path, capsys, monkeypatch):
+    # `... --apply >&-`: Python sets sys.stdout to None and print() does nothing.
+    data = _data_dir(tmp_path)
+    monkeypatch.setattr(sys, "stdout", None)
+    rc = _apply_main(tmp_path, data)
+    monkeypatch.undo()
+    assert rc == 0
     assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
     assert not (data / mod.LOCK_FILE).exists()
