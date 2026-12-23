@@ -18,7 +18,10 @@ CATS pulls heavy dependencies (spaCy + models, optionally torch), so the
 **setup script is the primary mechanism** — environment caching means it runs
 once and later sessions start fast. This repo also ships a cloud-only
 `SessionStart` hook (`.claude/hooks/session-start.sh`) as a version-controlled
-fallback; it is idempotent, so with a warm cache it only re-checks.
+fallback; it is idempotent, so with a warm cache it only re-checks. Its check
+is a real probe of the stack — the `cats-scoring` distribution, `structlog`,
+`httpx`, `pytest`, `cats.scoring.weights` and the four linters — not just
+`import cats`, which succeeds from the repository root with nothing installed.
 
 ## 1. Setup script
 
@@ -43,8 +46,11 @@ set -uo pipefail
 # found"), so without the flag nothing gets installed at all.
 pip install --ignore-installed PyJWT -e . -r requirements-dev.txt
 
-# Fail loudly: a setup script that "succeeded" with no pytest wastes a session.
-python -c "import pytest, cats" || echo "SETUP FAILED: dev/test stack missing — read the pip output above."
+# Fail loudly: a setup script that "succeeded" with no stack wastes a session.
+# Not `import pytest, cats`: `cats` imports from the repo root with nothing
+# installed and the base image ships pytest, so that passes on a bare container.
+# cats.scoring.weights imports structlog, so this needs the real install.
+python -c "import pytest, httpx, structlog, cats.scoring.weights" || echo "SETUP FAILED: dev/test stack missing — read the pip output above."
 
 # spaCy Italian model — served from github.com (in the default "Trusted"
 # allowlist). Powers the default NER coherence backend. Non-fatal: without it
