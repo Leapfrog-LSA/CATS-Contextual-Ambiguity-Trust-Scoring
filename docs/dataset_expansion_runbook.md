@@ -126,6 +126,10 @@ For the low tail, add a few documented Italian low-reliability feeds (e.g. from
 the disinformation registry in `data/disinfo_sources.csv` that expose RSS) —
 same two-row procedure, rating `Low`/`Very Low`.
 
+> Leakage discipline (CLAUDE.md): ratings come from MBFC (or the documented
+> disinfo registry), never invented; the labelled set is never used as a
+> scoring feature. Re-verify each MBFC page — ratings change over time.
+
 ## Low tail for the spring 2027 attempt: `cats.calibration.add_low_tail`
 
 The January 2027 protocol (`docs/calibration.md` → *Data* → *Low tail*) grows
