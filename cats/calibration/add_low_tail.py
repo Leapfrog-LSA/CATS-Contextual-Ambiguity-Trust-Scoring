@@ -751,23 +751,12 @@ def _exclusive(data_dir: Path, log_path: Path) -> Iterator[Path]:
     lock.unlink(missing_ok=True)
 
 
-def apply(
-    verdicts: List[Verdict],
-    data_dir: Path,
-    log_path: Path,
-    today: date,
-    lock: Optional[Path] = None,
-    state: Optional[Dict[str, bool]] = None,
-) -> int:
+def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date, lock: Optional[Path] = None) -> int:
     """Append accepted rows to the three data files and every verdict to the log, all or nothing.
 
     Returns the number of rows added. On any error, also Ctrl-C, the appends
     are undone and the error is re-raised; :class:`UndoFailed` is raised if
     they cannot be (if a file fails the check, none is cut). The caller holds ``lock``.
-
-    ``state["written"]`` is True from the moment the last append has returned
-    until an undo succeeds, so a caller interrupted after this function has
-    finished its work can tell that the rows are in the files.
     """
     ratings: List[str] = []
     provenance: List[str] = []
@@ -806,13 +795,6 @@ def apply(
     try:
         for w in writes:
             _append(w.path, w.text)
-        if state is not None:
-            state["written"] = True
-        # Still inside the undo region: an interrupt here is undone like one during the appends.
-        for v in verdicts:
-            if v.outcome == ADDABLE:
-                v.outcome = ADDED
-        return len(labels)
     except BaseException as exc:
         try:
             _undo_all(writes)
@@ -820,9 +802,11 @@ def apply(
             raise UndoFailed(
                 f"{type(exc).__name__}: {exc}; annullamento non riuscito: {type(undo_exc).__name__} {undo_exc}"
             ) from exc
-        if state is not None:
-            state["written"] = False
         raise
+    for v in verdicts:
+        if v.outcome == ADDABLE:
+            v.outcome = ADDED
+    return len(labels)
 
 
 # ── Report ──────────────────────────────────────────────────────────────────
@@ -895,7 +879,6 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
     fetch = fetch or _default_fetch(args.timeout, args.user_agent)
     log_path = args.log or (args.data_dir / LOG_FILE)
     lock = args.data_dir / LOCK_FILE
-    state: Dict[str, bool] = {"written": False}
 
     def check() -> List[Verdict]:
         candidates = read_candidates(args.candidates)
@@ -912,7 +895,7 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
             return 0
         with _termination_as_ctrl_c(), _exclusive(args.data_dir, log_path) as held:
             verdicts = check()
-            n = apply(verdicts, args.data_dir, log_path, today, held, state)
+            n = apply(verdicts, args.data_dir, log_path, today, held)
     except InputError as exc:
         return _error(str(exc))
     except UndoFailed as exc:
@@ -928,12 +911,6 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
             "aggiunte. Controlla che i file non siano aperti in Excel o in un altro programma, poi rilancia."
         )
     except KeyboardInterrupt:
-        if state["written"]:
-            # The interrupt arrived after the writes had finished: saying "not added" would be false.
-            return _error(
-                "interrotto subito dopo la scrittura. Le righe nuove SONO state aggiunte ai file: "
-                f"controlla con `git status` e `git diff` su {args.data_dir} e sul registro {log_path}."
-            )
         return _error("interrotto. Le righe nuove non sono state aggiunte.")
     print(render(verdicts, applied=True))
     print(f"\nAPPLICATO: {n} fonte/i aggiunta/e in {RATINGS_FILE}, {PROVENANCE_FILE} e {LABELS_FILE}.")
