@@ -1299,21 +1299,32 @@ def test_the_lock_descriptor_is_closed_even_when_the_lock_file_must_stay(tmp_pat
 
 def test_stdout_of_a_calling_program_is_never_redirected(tmp_path, capsys, monkeypatch):
     data = _data_dir(tmp_path)
+    theirs = tmp_path / "their_output.txt"
+    fd = os.open(theirs, os.O_WRONLY | os.O_CREAT)
 
     class Broken:
+        """A stream of the calling program, on a real descriptor, that cannot be written."""
+
         def write(self, text):
             raise BrokenPipeError(32, "Broken pipe")
 
         def flush(self):
             raise BrokenPipeError(32, "Broken pipe")
 
-        def fileno(self):
-            raise AssertionError("the caller's stream must not be touched")
+        def fileno(self):  # other code may ask (argparse does, for colours): it must still not be redirected
+            return fd
 
-    monkeypatch.setattr(sys, "stdout", Broken())
-    rc = _apply_main(tmp_path, data)
-    monkeypatch.undo()
-    assert rc == 0 and "scritte per intero" in capsys.readouterr().err
+        def isatty(self):
+            return False
+
+    try:
+        monkeypatch.setattr(sys, "stdout", Broken())
+        rc = _apply_main(tmp_path, data)
+        monkeypatch.undo()
+        assert rc == 0 and "scritte per intero" in capsys.readouterr().err
+        assert os.path.samestat(os.fstat(fd), os.stat(theirs))  # still their file, not the null device
+    finally:
+        os.close(fd)
     assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
 
 
