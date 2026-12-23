@@ -485,155 +485,305 @@ python -m cats.calibration.evaluate \
   given. **Without these options the output is byte-for-byte what it was
   before.**
 
-No replicate count or level is recommended here: for the January 2027
-recalibration they are open decisions (see below).
+No replicate count or level is a default of the tool. The values for the
+January 2027 recalibration are fixed in the protocol below.
 
 ## Validation protocol for the January 2027 recalibration
 
-> **Status: draft, to be completed and dated by the maintainer before
-> 12 January 2027** — i.e. before the January holdout data is looked at. It
-> fixes *how* the recalibration will be judged; it does not record any result.
-> Every item marked *to be decided by the maintainer* is deliberately left
-> open. The roadmap exit criterion (`docs/piano_sviluppo_roadmap_2026-09.md`,
-> *Ricalibrazione completa*) is concordance ≥ 0.78 on a future holdout of
-> **≥ 100 sources** with improving low-tail recall; runs on the current
-> 53-source holdout only exercise the tooling and say nothing about that
-> criterion.
+> **Status: prepared for signature on 23 December 2026. Not yet signed.** It
+> fixes *how* the recalibration will be judged; it records no result. It takes
+> effect when the maintainer completes the [sign-off](#sign-off) at the end,
+> which must happen before any snapshot dated after 2026-09-30 is scored or
+> inspected. Until then every value below is a proposal.
+>
+> - Values marked **[maintainer, 23 Dec]** were chosen by the maintainer on
+>   that date between two written options.
+> - Every other value is a recommendation prepared for the maintainer. Signing
+>   confirms it; the maintainer may change any of them before signing, and none
+>   afterwards.
+> - Scores stay ordinal, not calibrated probabilities (WP 4.1/4.3). Labels are
+>   distant supervision (MBFC ratings and a disinformation registry); there are
+>   no human labels.
 
-**Fixed requirements**
+### What is being judged
 
-1. **Coherence backend:** run with `COHERENCE_BACKEND=sbert`. The published
-   weights were calibrated with SBERT (see *Backend requirement* in §3); a run
-   on another backend is not comparable.
-2. **Split declared before looking at the holdout:** the axis
-   (`--axis message` or `--axis source` of `cats.calibration.split`) and the
-   `--holdout-fraction` or `--cutoff` are written into this section before any
-   holdout metric is computed, and not changed afterwards.
-3. **Two protocols, reported separately** — they are not the same measurement
-   (`docs/calibration_findings_2026-08-21.md` explains why 0.755 and 0.537 are
-   not a regression):
-   - *Future snapshot:* a whole later snapshot never used in calibration. Here a
-     row is a **source**.
-   - *Message-axis cut:* every source's history cut at a shared boundary. Here
-     a row is a **source slice**, and the same source appears on both sides.
-4. **The `Per predicted band` table is mandatory at every checkpoint** (the
-   harness already prints it), so a collapse into one band is visible next to
-   the rank metrics.
-5. **Every point estimate is reported with its interval and with the paired
-   comparison candidate vs production** (`--compare-weights` with the shipped
-   `data/calibrated_weights.json`), using the replicates, level and seed fixed
-   below.
+- **The candidate is one weights file.** **[maintainer, 23 Dec]** The January
+  candidate changes the aggregation weights only. Band cutoffs (80/60/40/20),
+  the silence threshold (96 h) and the domain-penalty coefficient (0.6) stay
+  at their shipped values and are deferred to the spring attempt: the tools
+  can compare two weights tables on one dataset, and nothing else.
+- **How the candidate is produced:** `python -m cats.calibration` on the
+  training build, with `--metric spearman --generations 80 --pop-size 60
+  --seed 7`. These are the settings of the shipped table
+  (`docs/calibration_findings_2026-07-28.md`), so the candidate differs from
+  production by its training data alone. The seed has no default and must be
+  passed.
+- **One candidate, frozen first.** The candidate's sha256 is written into the
+  run record before the holdout files are downloaded. No second candidate is
+  scored on the January holdout.
+- **Reference:** the shipped table `data/calibrated_weights.json`
+  (sha256 `9e75332f…83df74`), called *production* below.
 
-**Open decisions**
+### Data
 
-- Resampling unit for January: source or source slice (the tool resamples
-  dataset rows; on a message-axis cut a row is a slice) — *to be decided by the
-  maintainer*.
-- Number of bootstrap replicates — *to be decided by the maintainer*.
-- Interval level — *to be decided by the maintainer*.
-- Seed — *to be decided by the maintainer*.
-- Interval method (the tool implements the simple percentile bootstrap; another
-  method would be a separate change) — *to be decided by the maintainer*.
-- Which quantity is compared with 0.78: the harness's pairwise concordance (the
-  roadmap says "concordanza") or "AUC-ROC" as worded in
-  `cats/calibration/report.py`; and whether with or without the
-  domain-provenance penalty (currently 0.750 without, 0.762 with) — *to be
-  decided by the maintainer*.
-- Whether 0.78 applies to the point estimate or to the lower end of the
-  interval — *to be decided by the maintainer*.
-- How "improving low-tail recall" is judged: against which reference value and
-  with what margin — *to be decided by the maintainer*.
-- Split axis and fraction (or cutoff) for January — *to be decided by the
-  maintainer*.
-- `--not-before` / `--not-after` values for the timestamp filter of
-  `cats.calibration.merge_snapshots` (off by default) — *to be decided by the
-  maintainer*.
-- Whether intervals also appear in the accuracy declaration
-  (`cats/calibration/report.py`, `docs/eu_ai_act/`); until decided, the
-  declaration is unchanged — *to be decided by the maintainer (or legal)*.
-- Whether the domain-penalty variant gets its own interval (today its 0.762 is
-  computed only by `research/validate_domain_penalty.py`) — *to be decided by
-  the maintainer*.
+- **Sources.** Only sources whose `source_id` is in
+  `data/snapshots/labelled_sources_2026-09-30.jsonl` (103 ids, sha256
+  `6890aadb…51f30f`) are scored. They are the same sources used for training:
+  "future" means a later period, not sources never seen.
+- **Training side.** The 67 files in `data/snapshots/` of this repository
+  (2026-07-02 to 2026-09-30) and nothing else, merged with
+  `merge_snapshots --not-before 2026-06-01 --not-after 2026-09-30`.
+- **Holdout side: new messages only.** **[maintainer, 23 Dec]** Messages
+  dated 2026-10-01 to 2027-01-10, one row per source. All files at one
+  recorded commit of the private `cats-snapshots` repository are fetched once
+  into a directory of their own
+  (`fetch_snapshots --ref <commit> --dest <separate directory>`) and merged
+  with `merge_snapshots --not-before 2026-10-01 --not-after 2027-01-10`. The
+  date filter does the selection. The file names in range, and the days with
+  no file, are recorded before any score is read.
+- **Split:** each merged file goes through
+  `split --axis message --cutoff 2026-10-01T00:00:00Z --min-messages 3`. On a
+  one-sided file the tool warns that the other side is empty; that is
+  expected. `--axis source` is not used.
+- **Minimum evidence:** 3 messages dated inside the window, the tool default
+  and the minimum the product itself applies (`min_evidence_messages`). Every
+  holdout message is new by construction, so no separate "new evidence" check
+  is needed. Sources below the minimum, or with no message in the window, are
+  not scored. They are listed in a separate table by label, counted by hand
+  against the 103 ids.
+- **Size.** **[maintainer, 23 Dec]** N is the number of scored holdout rows.
+  The roadmap's threshold stays at 100. If N is below 100 the exit criterion
+  is *not met: holdout size*, whatever the concordance; the run is still made
+  and reported in full.
+- **Low tail.** **[maintainer, 23 Dec]** New unreliable sources are added for
+  the spring attempt, not for January. Work starts after signature. The source
+  is the MBFC Factual Reporting rating, read by the maintainer and recorded
+  with URL and date in `data/ratings_provenance.csv`. A candidate source is
+  chosen by rating alone, before any scoring; it is skipped only if it is
+  already present or its feed cannot be fetched, and each skip is logged.
+  Sources added after 2026-09-30 are not scored in January.
+- **Context run, no verdict.** The single newest snapshot file dated on or
+  before 2027-01-10, built as it is, is evaluated and reported next to the
+  holdout as the continuation of the 0.750 series. Rows of feeds with no new
+  item repeat training rows, so it carries no verdict.
+- **Labels.** Taken as stored in the snapshots. Sources whose label differs
+  from the 2026-09-30 snapshot are listed in the report.
 
-### Proposed addition: baselines and the silence-only question
+### Settings
 
-> **Status: proposal of 2 December 2026, not adopted.** It becomes part of the
-> protocol only if the maintainer accepts it before the sign-off below, and
-> records "adopted" or "not adopted" for it next to that sign-off. It adds
-> measurements on the declared holdout; it changes no score, band or weight.
-> Background and the exploratory numbers behind it:
+| Setting | Value |
+|---|---|
+| Coherence backend | `COHERENCE_BACKEND=sbert` for every build |
+| Resampling unit | The source: each holdout file has one row per `source_id`, checked before the run |
+| Bootstrap replicates | 10,000 |
+| Interval level | 0.95, two-sided |
+| Seed | 0; no run is repeated with another seed |
+| Interval method | Percentile bootstrap as implemented in `cats.calibration.evaluate` |
+| Reference instant for item age | `2027-01-11T00:00:00Z`, passed as `--reference` |
+| Live feed | Newest item at most 14 days old at the reference instant |
+| Unreliable class | Label below 40 |
+
+- **SBERT must really have run.** With `sentence-transformers` missing the
+  build falls back to NER and still reports the configured backend. The build
+  log must contain no `sbert_unavailable` or `sbert_inference_failed` line,
+  and `diagnostics.signal_confidence.coherence` must be above 0 in every row.
+  Otherwise the build is not used.
+- **No skipped rows.** `build_dataset` must report 0 skipped records. If it
+  does not, the skipped sources are removed from the sources file, the build
+  is repeated, and this is recorded.
+- **What the intervals cover.** They reflect resampling of these sources with
+  the candidate held fixed. They do not cover the calibration step or sources
+  never collected.
+- **Re-runs.** A run that fails for a technical reason may be repeated with
+  identical settings, and the failure is logged. No setting changes after the
+  first holdout metric is seen.
+
+### Part A — the exit criterion
+
+Every point estimate is reported with its interval, with the paired
+comparison candidate against production (`--compare-weights`), and with the
+`Per predicted band` table.
+
+**A1. Concordance.** The quantity is the harness's six-level pairwise
+concordance (the line `Concordance (AUC~)` of `cats.calibration.evaluate`),
+without the domain-provenance penalty, on the holdout defined above. The
+threshold 0.78 applies to the point estimate, and the interval fixes the
+wording:
+
+| Result | Wording |
+|---|---|
+| N below 100 | Not met: holdout size |
+| Lower end of the interval at or above 0.78 | Met and demonstrated |
+| Point estimate at or above 0.78, lower end below | Met at the point estimate, not demonstrated |
+| Point estimate below 0.78 | Not met |
+
+The number is never published without its interval and this wording.
+
+**A2. Low-tail recall.** The quantity is the paired difference in recall of
+the unreliable class, candidate minus production, on the same rows, from
+`--compare-weights`. The band cutoffs are unchanged in January, so the two
+recalls are measured on the same class.
+
+- *Improving* means at least one more unreliable source flagged, net, with
+  macro-F1 not lower than production's (read from a second run with
+  `--weights data/calibrated_weights.json`).
+- *Demonstrated* is used only if the lower end of the paired interval is
+  above 0.
+- The result is reported as a count, "k of n".
+
+**A3. Outcome.** The criterion is met only if A1 is "met" in either wording
+and A2 is "improving". If it is met, the candidate becomes eligible to ship;
+releasing it stays a separate maintainer decision. If it is not met,
+production stays unchanged, the candidate is not released on the strength of
+any secondary figure, and the spring attempt follows as the roadmap says.
+
+**What Part A does not validate.** The verdict covers the weights. The band
+cutoffs, the silence threshold and the penalty coefficient are not changed
+and not validated by it.
+
+### Part B — comparison with timestamp rules
+
+> Proposed on 2 December 2026. It is part of the protocol only if the
+> maintainer ticks "Part B adopted" in the sign-off. It adds measurements; it
+> changes no score, band or weight. Background:
 > [`baseline_comparison_2026-12.md`](baseline_comparison_2026-12.md).
 
-**Why.** The exit criterion (concordance ≥ 0.78) can be met or missed without
-showing whether the score beats a rule built from item dates. On the current
-53-source holdout it does not demonstrably beat one, and it flags none of the
-unreliable sources that publish regularly.
+**Why.** Concordance can reach 0.78, or miss it, without showing whether the
+score finds unreliable sources better than a rule built from item dates. On
+the current 53-source holdout it does not demonstrably do so.
 
-**Proposed fixed requirements**
+**What is run.** `research/baseline_comparison.py`, unchanged from the commit
+recorded at sign-off, on the holdout dataset, with `--holdout-snapshot` set to
+the exact sources file given to `build_dataset --input`, with
+`--reference 2027-01-11T00:00:00Z` and the settings above. It is run once
+with the candidate and once with production as `--weights`. Its printed
+header "EXPLORATORY, not a confirmation" is fixed text in the script; the
+status of the January run is the one this protocol gives it.
 
-6. **Baselines on the same holdout, same rows.** Next to candidate vs
-   production, report the paired difference (requirement 5 settings) of the
-   table that ships against:
-   - `silence` alone, as a weights table listing every group and all four
-     signal names (`load_weights_file` falls back to the static weights for an
-     incomplete group, without an error);
-   - the timestamp rules of `research/baseline_comparison.py` (`median_gap`,
-     `newest_age`), run unchanged from the commit recorded at sign-off;
-   - the table with `silence` left out, and the static WP 4.1 weights, as
-     context.
-7. **One window for both arms.** The signals and the timestamp rules are
-   computed on the same merged, filtered message history, with one reference
-   instant for item age, written into this section.
-8. **A source enters the comparison only with new evidence.** It needs at
-   least one message that is in no snapshot used for training. Sources with
-   none go into a separate table (count by label) and are not scored: their
-   row would repeat the training row.
-9. **Reported next to every headline number:** recall of the unreliable class
-   on live feeds (newest item at most 14 days old), the count of unreliable
-   live sources, and the pair split "silence tied / silence differs".
-10. **Nothing after 2026-09-30 is scored before the sign-off.** The maintainer
-    states here that no snapshot later than that date has been scored.
+**Which table the verdict is read on.** The candidate if Part A is met,
+otherwise production. The other run is reported as context.
 
-**Proposed reading of the result** (one interval, read once; the verdict
-attaches to the table that ships)
+**Deciding quantity.** The paired difference in the two-class AUC of
+unreliable against the rest (`auc_unreliable_difference`), score minus rule,
+on the whole scored holdout. Part A uses six-level concordance and Part B
+uses the two-class AUC on purpose: Part A continues the roadmap's series,
+Part B asks only about unreliable sources.
 
-| Interval of the difference against the timestamp rule | Verdict |
+**Comparators.** `median_gap` and `newest_age`, each read separately. The
+less favourable of the two verdicts stands. `silence` alone, the table
+without `silence`, the static weights and `silence_then_cadence` are reported
+as context.
+
+**Margin.** 0.05 on the AUC scale. It is a judgement, not a calculation: the
+smallest advantage over a free one-line rule considered worth the complexity
+of the score.
+
+**Reading.** The table is read from the top, the first matching row wins,
+once per comparator. From most to least favourable:
+
+| Interval of the difference | Verdict |
 |---|---|
-| Lower end above the margin | Demonstrated |
-| Lower end above 0, not above the margin | Better, size unproven |
-| Upper end below the margin | Not better by a useful amount |
-| Anything else | Inconclusive |
+| Lower end above 0.05 | Demonstrated |
+| Lower end above 0 | Better, size unproven |
+| Upper end at or above 0.05 | Inconclusive |
+| Anything else | Not better by a useful amount |
 
-With fewer unreliable live sources than the floor below, the only verdicts
-allowed are "inconclusive" and "not better by a useful amount". The run is
-still made and reported. An inconclusive result is repeated unchanged at the
-spring attempt.
+**Floor.** With fewer than 20 unreliable live sources in the scored holdout
+(`unreliable_rows` of the script's live-feed block) the only verdict allowed
+is "inconclusive". The run is still made and reported. An inconclusive result
+is repeated unchanged at the spring attempt.
 
-**Open decisions this proposal adds**
+**Scope of the verdict.** It holds "among sources with at least 3 new
+messages in the window". The table of excluded sources shows how many
+unreliable sources a rule "no new item in the window" would have flagged. The
+score cannot see the gap between a source's last item and the reference
+instant; `newest_age` can.
 
-- Whether to adopt requirements 6–10 and the proposed reading of the result at
-  all — *to be decided by the maintainer*.
-- Which quantity decides: the six-level concordance, or the two-class AUC of
-  unreliable against the rest. On the current label mix 273 of 1,018
-  discordant pairs are label 70 against label 85, so concordance can improve
-  with no gain on the unreliable class — *to be decided by the maintainer*.
-- Which timestamp rule is the deciding comparator (`median_gap`, `newest_age`
-  or both) — *to be decided by the maintainer*.
-- The margin. The author of this proposal suggests 0.05, with no data behind
-  the value — *to be decided by the maintainer*.
-- The floor on unreliable live sources. The author of this proposal suggests
-  20, with no data behind the value; the 2026-09-30 snapshot has 8 — *to be
-  decided by the maintainer*.
-- Whether the sign of the difference must also hold on MBFC-rated labels
-  alone and within each language, or the claim is scoped to where it held —
-  *to be decided by the maintainer*.
-- Whether the low tail is expanded before January, by whom, and from which
-  rating source. Sources must be chosen by rating alone, before any scoring;
-  `data/ratings.csv` has no Low or Very Low row today — *to be decided by the
-  maintainer*.
+**Reported next to every headline number:** recall of the unreliable class on
+live feeds, the count of unreliable live sources, and the pair split "silence
+tied / silence differs".
 
-**Completed and dated by the maintainer:** *TODO (maintainer) — date and
-sign-off before 12 January 2027.*
+**Not reported in January** (each would need new code before signature): the
+figure with the domain penalty and its interval; the split by label origin
+(MBFC-rated or registry-derived) and by language.
+
+### Expected outcome, written before the run
+
+These are expectations, signed in advance so that a result is not re-read
+afterwards. They are not results.
+
+- **N.** With today's source list, between 90 and 100 scored sources: feeds
+  that stopped publishing have no new message. "Not met: holdout size" is the
+  likely outcome of A1.
+- **Concordance.** On holdouts restricted to new messages the earlier
+  measurements of this quantity are 0.537 and 0.563
+  (`calibration_findings_2026-08-21.md`), and 0.658 where silence is 0
+  (`baseline_comparison_2026-12.md`), not 0.750. A point estimate at or above
+  0.78 is not expected.
+- **Recall.** About 8 unreliable sources are expected in the scored holdout,
+  so one source is about 12 points. Production flagged none of the unreliable
+  sources that publish regularly on the old holdout; a production recall of 0
+  is expected.
+- **Part B.** The count of unreliable live sources is expected to be 7 or 8,
+  below the floor of 20. The expected verdict is "inconclusive".
+
+The value of the January run is therefore a clean measurement on new
+messages and a rehearsed procedure for spring, not a passed criterion.
+
+### Order of operations
+
+1. Rehearse the whole run sheet with SBERT on the committed snapshots. Read
+   only row counts and timings from it.
+2. Sign this section (below).
+3. Build the training set, fit the candidate, record its sha256.
+4. Only then fetch `cats-snapshots` at one commit; record the commit and the
+   sha256 of every file used.
+5. Build the holdout and the context dataset; check the SBERT and
+   skipped-rows rules.
+6. Run Part A, then Part B. Commit the raw output unchanged, then the report.
+
+If the private collection has gaps, or ends before 2027-01-10, the run is
+made on what exists inside the window and the missing days are listed. The
+window bounds do not move.
+
+### Left to counsel
+
+Nothing here decides these, and no file under `docs/eu_ai_act/` is
+regenerated from the January run until counsel has decided:
+
+- the wording "AUC-ROC ≥ 0.78" in `cats/calibration/report.py` and in the
+  accuracy declaration, where the roadmap says concordance;
+- whether intervals appear in the accuracy declaration;
+- the terms of use of MBFC ratings and of the Tranco list (`NOTICE.md`).
+
+### To record with the run
+
+- This repository's full commit SHA, with a clean working tree; the sha256 of
+  `research/baseline_comparison.py` and `cats/calibration/evaluate.py` at
+  that commit.
+- The sha256 of `data/calibrated_weights.json`, `data/labels.jsonl`,
+  `data/ratings.csv`, `data/ratings_provenance.csv` and
+  `data/snapshots/labelled_sources_2026-09-30.jsonl`.
+- The `cats-snapshots` commit and the sha256 of every snapshot file used;
+  then of each merged file, split output, built dataset and the candidate
+  weights file.
+- Every command line as run, the count of excluded bootstrap replicates with
+  each interval, and any deviation from this section with its reason.
+
+### Sign-off
+
+*To be completed by the maintainer. Nothing below is filled in by anyone
+else.*
+
+- [ ] I have read this section and confirm every value in it, including the
+  four marked **[maintainer, 23 Dec]**.
+- [ ] No snapshot dated after 2026-09-30 has been scored or inspected, by me
+  or on my instruction.
+- [ ] Part B adopted. *(Leave unticked to run Part A only.)*
+- Changes made before signing, if any: *TODO (maintainer)*
+- Commit of this repository at signature: *TODO (maintainer)*
+- Name and date: *TODO (maintainer) — before the candidate is fitted, and
+  before 12 January 2027.*
 
 ## 5. Accuracy declaration (EU AI Act Art. 15)
 

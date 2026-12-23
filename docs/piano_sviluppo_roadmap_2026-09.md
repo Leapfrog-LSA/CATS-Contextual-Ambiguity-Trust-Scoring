@@ -227,9 +227,24 @@ crea la GitHub Release.
   no legal compliance assessment completed", in inglese e in italiano. Il
   README ha la stessa frase in italiano sotto il motto. Resta l'argomento
   (*topic*) `gdpr-compliant-ai`, che ripete la vecchia affermazione.
-- **Ancora aperto prima del 12 gennaio:** firma e data del protocollo di
-  validazione, decisione sui requisiti proposti il 2 dicembre, ampliamento
-  della coda bassa viva (8 fonti al 30 settembre), 0 etichette umane.
+- **Protocollo di gennaio pronto per la firma (23 dicembre).** In
+  [`calibration.md`](calibration.md) ogni decisione aperta ha ora un valore.
+  Quattro le ha scelte il maintainer il 23 dicembre:
+  - il criterio si giudica solo sui messaggi nuovi (dal 1° ottobre 2026 al
+    10 gennaio 2027), non sullo snapshot intero;
+  - il candidato cambia solo i pesi; soglie delle fasce, soglia di `silence`
+    e coefficiente della penalità passano alla primavera;
+  - la coda bassa si amplia per la primavera e non entra nel giudizio di
+    gennaio;
+  - la soglia delle 100 fonti resta.
+
+  Gli altri valori sono raccomandazioni che la firma conferma. Il protocollo
+  scrive in anticipo l'esito atteso: tra 90 e 100 fonti valutate, quindi
+  probabilmente "non raggiunto: dimensione dell'holdout"; concordanza attesa
+  sotto 0,78; confronto con le regole sui timestamp "non conclusivo".
+- **Ancora aperto prima del 12 gennaio:** la firma del protocollo, con la
+  scelta se adottare la Parte B (confronto con le regole sui timestamp), e 0
+  etichette umane.
 
 ## Fase 1 — breve termine (0–4 settimane): chiudere il lavoro aperto
 

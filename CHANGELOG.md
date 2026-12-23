@@ -15,6 +15,25 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   completed. Documentation only: no score, band or weight changes.
 
 ### Changed
+- **January 2027 validation protocol prepared for signature**
+  (`docs/calibration.md`). Every open decision now has a value, and the
+  2 December proposal on baselines becomes Part B, adopted only if the
+  maintainer ticks it at sign-off.
+  - **Chosen by the maintainer on 23 December:** the exit criterion is judged
+    on new messages only (2026-10-01 to 2027-01-10); the candidate changes the
+    weights only; low-tail sources are added for spring and not scored in
+    January; the 100-source threshold stays.
+  - **Recommended, confirmed by signature:** bootstrap settings (10,000
+    replicates, level 0.95, seed 0, percentile), six-level concordance without
+    the domain penalty for 0.78, recall judged as a paired difference against
+    production, a 3-message minimum, the reading of each result, and what to
+    record with the run.
+  - **Expected outcome written in advance:** fewer than 100 scored sources,
+    concordance below 0.78, and an inconclusive comparison with timestamp
+    rules.
+  - **Not filled in:** the sign-off, the statement that no later snapshot has
+    been scored, and everything left to counsel. Documentation only: no score,
+    band or weight changes.
 - **Roadmap: the repository description is corrected.** The maintainer
   replaced "GDPR & EU AI Act compliant" in the GitHub description on
   23 December; the roadmap marks the item done, records that 1.12.0 is

@@ -214,7 +214,7 @@ timestamp rules were run once and not tuned, so a tuned rule could do better.
 - **For the January recalibration:** a concordance of 0.78 can be reached, or
   missed, without telling us anything about that question. The comparison has
   to be part of the protocol, on the holdout declared there. A proposal is in
-  [`calibration.md`](calibration.md#proposed-addition-baselines-and-the-silence-only-question).
+  [`calibration.md`](calibration.md#part-b--comparison-with-timestamp-rules).
 - **For the data work:** the deciding quantity is the number of unreliable
   sources that are still publishing, not the total number of sources. The
   last committed snapshot (2026-09-30) has 103 sources and 16 unreliable ones,
