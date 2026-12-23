@@ -28,13 +28,12 @@ What it does, and nothing else:
   :func:`cats.calibration.label_from_ratings.map_label` (30 and 10). A missing
   or other rating makes the row invalid; nothing is inferred, completed or
   corrected (only the letter case is normalised to the files' spelling).
-* **Never requests an MBFC address it is given or finds.** The MBFC terms of
-  use are left to counsel (``docs/calibration.md`` → *Left to counsel*;
-  ``NOTICE.md``). ``mbfc_url`` is only checked to be an MBFC address; a
-  ``domain``, ``site_url`` or ``rss_url`` on MBFC is refused, and a feed link
-  on MBFC found on a homepage is ignored. Redirect hops inside
-  :func:`cats.calibration.collect_rss.fetch_feed` are checked for public
-  addresses, not for the MBFC host.
+* **Never requests an MBFC address.** The MBFC terms of use are left to
+  counsel (``docs/calibration.md`` → *Left to counsel*; ``NOTICE.md``).
+  ``mbfc_url`` is only checked to be an MBFC address; a ``domain``,
+  ``site_url`` or ``rss_url`` on MBFC is refused, a feed link on MBFC found on
+  a homepage is ignored, and a redirect to MBFC is refused before it is
+  requested.
 * **Computes no score, signal, silence value or publishing frequency** of a
   candidate, and does not sort candidates: rows are handled in file order. The
   feed is fetched with the collector's own guarded fetch
@@ -48,8 +47,10 @@ What it does, and nothing else:
   bytes are left as they are, each file keeps its own line ending), and one
   line per candidate is appended to ``low_tail_additions_log.csv`` with the
   UTC date, domain, outcome and reason. The four appends are all-or-nothing:
-  on any error they are undone, and an interrupted run is undone by the next
-  ``--apply``. Re-running on the same file adds no duplicate.
+  on any error they are undone. A run killed outright leaves its lock file
+  (``.add_low_tail.lock``); while that exists the command refuses to run and
+  says what to check. It never cuts a file on the strength of a leftover file.
+  Re-running on the same file adds no duplicate.
 
 ``data/disinfo_sources.csv`` is not read.
 
@@ -70,11 +71,12 @@ import io
 import json
 import re
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -88,7 +90,7 @@ RATINGS_FILE = "ratings.csv"
 PROVENANCE_FILE = "ratings_provenance.csv"
 LABELS_FILE = "labels.jsonl"
 LOG_FILE = "low_tail_additions_log.csv"
-JOURNAL_FILE = ".add_low_tail_pending.json"  # exists only while --apply is writing
+LOCK_FILE = ".add_low_tail.lock"  # exists only while --apply is running, or after it was killed
 TEMPLATE = "examples/low_tail_candidates_template.csv"
 
 #: Columns of the hand-filled candidates file. ``name``, ``rss_url`` and
@@ -123,13 +125,19 @@ _HOSTNAME_RE = re.compile(
     r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 )
 _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+#: C0/C1 controls and the Unicode line separators, which some readers treat as line breaks.
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_FORMULA_START = ("=", "+", "-", "@")  # a spreadsheet would read the cell as a formula
 
 Fetch = Callable[[str], str]
 
 
 class InputError(Exception):
     """A problem with the input files, explained in Italian for the maintainer."""
+
+
+class MbfcHopError(UnsafeURLError):
+    """A request, or a redirect, would reach MBFC."""
 
 
 # ── Hosts and feeds ─────────────────────────────────────────────────────────
@@ -166,11 +174,16 @@ def _is_mbfc(host: str) -> bool:
 
 
 def _is_http_url(url: str) -> bool:
+    """http(s) with a plain hostname (no ``%2f`` or similar that a client could read differently)."""
     try:
-        parts = urlsplit(url)
-        return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
+        return urlsplit(url).scheme.lower() in ("http", "https") and bool(_HOSTNAME_RE.fullmatch(host_key(url)))
     except ValueError:
         return False
+
+
+def _refuse_mbfc(url: str) -> None:
+    if _is_mbfc(host_key(url)):
+        raise MbfcHopError(f"refused {url!r}: MBFC is never requested")
 
 
 # ── Existing registry ───────────────────────────────────────────────────────
@@ -208,7 +221,7 @@ def load_registry(data_dir: Path) -> Registry:
     reg.rating_hosts = _registry_csv_hosts(data_dir / RATINGS_FILE)
     reg.provenance_hosts = _registry_csv_hosts(data_dir / PROVENANCE_FILE)
     labels = data_dir / LABELS_FILE
-    for n, line in enumerate(labels.read_text(encoding="utf-8").splitlines(), start=1):
+    for n, line in enumerate(labels.read_text(encoding="utf-8").split("\n"), start=1):
         if not line.strip():
             continue
         try:
@@ -353,6 +366,9 @@ def check_fields(c: Candidate, today: date) -> Tuple[List[str], Optional[float]]
     elif rss_url and _is_mbfc(host_key(rss_url)):
         problems.append("rss_url è un indirizzo di MBFC, non della fonte")
 
+    if c.get("name").startswith(_FORMULA_START):
+        problems.append("il nome (name) non può cominciare con =, +, - o @: Excel lo leggerebbe come una formula")
+
     source_type = c.get("source_type").lower()
     if source_type and source_type not in SOURCE_TYPES:
         problems.append(f"source_type non ammesso: '{source_type}' (ammessi: {', '.join(SOURCE_TYPES)})")
@@ -415,6 +431,8 @@ class _FeedLinkFinder(HTMLParser):
 
 
 def _fetch_problem(exc: Exception, what: str = "feed") -> str:
+    if isinstance(exc, MbfcHopError):
+        return f"{what}: rimanda a un indirizzo di MBFC, che lo strumento non apre"
     if isinstance(exc, UnsafeURLError):
         return f"{what} rifiutato: indirizzo non pubblico o non http(s)"
     cause = exc.__cause__
@@ -489,8 +507,14 @@ def check_feed(rss_url: str, fetch: Fetch) -> Tuple[Optional[int], Optional[str]
     return len(messages), None
 
 
+def _shown_domain(c: Candidate) -> str:
+    """The domain for the report and the log: the raw cell is never copied there unless it is a hostname."""
+    host = host_key(c.get("domain"))
+    return host if _HOSTNAME_RE.fullmatch(host) else "(dominio non valido)"
+
+
 def _evaluate_one(c: Candidate, reg: Registry, fetch: Fetch, today: date) -> Verdict:
-    domain = host_key(c.get("domain")) or c.get("domain")
+    domain = _shown_domain(c)
     problems, label = check_fields(c, today)
     if problems:
         return Verdict(c.line, domain, INVALID, "; ".join(problems))
@@ -548,7 +572,7 @@ def evaluate(candidates: Iterable[Candidate], reg: Registry, fetch: Fetch, today
         try:
             v = _evaluate_one(c, reg, fetch, today)
         except Exception as exc:  # one odd row must not stop the others
-            v = Verdict(c.line, c.get("domain"), INVALID, f"errore inatteso su questa riga ({type(exc).__name__})")
+            v = Verdict(c.line, _shown_domain(c), INVALID, f"errore inatteso su questa riga ({type(exc).__name__})")
         verdicts.append(v)
         if v.outcome == ADDABLE:
             assert v.labels_record is not None
@@ -602,66 +626,105 @@ def _csv_line(values: Iterable[str]) -> str:
 
 @dataclass
 class _Write:
-    """One planned append: enough to undo it and to recognise it after a crash."""
+    """One planned append."""
 
     path: Path
     size: Optional[int]  # size before the append; None if the file did not exist
     text: str
 
-    def undo(self) -> None:
-        """Remove what was appended. Raises ``InputError`` if the end of the file is not ours."""
-        if not self.path.exists():
-            if self.size is None:
-                return
-            raise InputError(f"{self.path} non c'è più")
-        data = self.path.read_bytes()
+    def check_undo(self) -> None:
+        """Raise ``InputError`` unless everything after ``size`` is (a part of) our own text."""
+        data = self.path.read_bytes() if self.path.exists() else None
+        if data is None:
+            if self.size is not None:
+                raise InputError(f"{self.path} non c'è più")
+            return
         size = self.size or 0
         if len(data) < size or not self.text.encode("utf-8").startswith(data[size:]):
-            raise InputError(f"{self.path} è stato modificato dopo l'interruzione")
+            raise InputError(f"{self.path} è stato modificato da un altro programma")
+
+    def undo(self) -> None:
         if self.size is None:
-            self.path.unlink()
-        elif len(data) > size:
+            self.path.unlink(missing_ok=True)
+        elif self.path.stat().st_size > self.size:
             with self.path.open("r+b") as f:
-                f.truncate(size)
+                f.truncate(self.size)
 
 
-def recover_interrupted(data_dir: Path, restore: bool) -> Optional[str]:
-    """Handle a journal left by an interrupted ``--apply``. Returns a message, or ``None`` if there was none.
+def _undo_all(writes: List[_Write]) -> None:
+    """Undo every append, or touch nothing: all files are checked before the first one is cut."""
+    for w in writes:
+        w.check_undo()
+    for w in writes:
+        w.undo()
 
-    Only bytes the interrupted run was appending are removed: if a file was
-    edited since (for example by a ``git pull``), nothing is cut.
+
+class UndoFailed(Exception):
+    """The appends failed and could not be undone: the files need a human look."""
+
+
+def _repair_steps(lock: Path, log_path: Path) -> str:
+    try:
+        note = _CONTROL_RE.sub(" ", lock.read_text(encoding="utf-8", errors="replace")).strip()[:500]
+    except OSError:
+        note = ""
+    d = lock.parent
+    files = " ".join(str(d / n) for n in (RATINGS_FILE, PROVENANCE_FILE, LABELS_FILE))
+    return (
+        (f"Appunto lasciato dall'applicazione interrotta: {note}\n" if note else "")
+        + f"  1. guarda che cosa è cambiato: git status {d}   e poi   git diff {d}\n"
+        "  2. se non è cambiato nulla, vai al punto 5;\n"
+        "  3. se le uniche righe nuove sono quelle dell'applicazione interrotta, toglile con:\n"
+        f"       git restore {files}\n"
+        f"     Poi il registro {log_path}: se git status lo segna come modificato, git restore anche su quello; se lo "
+        "segna come nuovo (untracked), aprilo e cancellalo solo se contiene soltanto quell'applicazione;\n"
+        "  4. se ci sono anche altre righe nuove, NON usare git restore: le perderesti. Togli a mano solo quelle "
+        "dell'applicazione interrotta, o chiedi aiuto a una sessione di Claude Code;\n"
+        f"  5. cancella {lock} e rilancia."
+    )
+
+
+def _lock_message(lock: Path, log_path: Path) -> str:
+    return (
+        f"esiste il file {lock}: un'altra applicazione è in corso, oppure si è interrotta a metà. Questo comando non "
+        "ha toccato nessun file.\nSe è in corso, aspetta che finisca. Se si è interrotta:\n"
+        + _repair_steps(lock, log_path)
+    )
+
+
+@contextmanager
+def _exclusive(data_dir: Path, log_path: Path) -> Iterator[Path]:
+    """Hold the lock file for a whole ``--apply``, from reading the registry to the last append.
+
+    Created exclusively, so a second run is refused. It is left in place if
+    the process is killed or if an undo failed: nothing reads it to decide
+    what to cut.
     """
-    journal = data_dir / JOURNAL_FILE
-    if not journal.exists():
-        return None
-    if not restore:
-        raise InputError(
-            "un'applicazione precedente si è interrotta a metà. Rilancia con --apply: il comando riporta i file "
-            "come erano prima e poi ripete l'aggiunta."
-        )
+    lock = data_dir / LOCK_FILE
     try:
-        writes = [_Write(Path(w["path"]), w["size"], w["text"]) for w in json.loads(journal.read_text("utf-8"))]
-    except (ValueError, KeyError, TypeError):
-        writes = []  # killed while writing the journal itself: no data file had been touched yet
+        with lock.open("x", encoding="utf-8") as f:
+            f.write(f"avviata {datetime.now(timezone.utc).isoformat(timespec='seconds')}")
+    except FileExistsError:
+        raise InputError(_lock_message(lock, log_path)) from None
+    except OSError:
+        lock.unlink(missing_ok=True)  # e.g. disk full: created, but nothing else was touched
+        raise
     try:
-        for w in writes:
-            w.undo()
-    except InputError as exc:
-        raise InputError(
-            f"un'applicazione precedente si è interrotta e non posso annullarla da solo: {exc}. "
-            f"Controlla i file con 'git diff data/', sistemali, cancella {journal} e rilancia."
-        ) from None
-    journal.unlink()
-    return "Un'applicazione precedente si era interrotta: i file sono stati riportati come erano prima."
+        yield lock
+    except UndoFailed:
+        raise
+    except BaseException:
+        lock.unlink(missing_ok=True)
+        raise
+    lock.unlink(missing_ok=True)
 
 
-def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date) -> int:
+def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date, lock: Optional[Path] = None) -> int:
     """Append accepted rows to the three data files and every verdict to the log, all or nothing.
 
-    Returns the number of rows added. On any error, also Ctrl-C, every file
-    is cut back to its size before the call and the error is re-raised. A
-    journal of the planned appends is kept while writing, so that a run killed outright
-    is undone by the next ``--apply`` (:func:`recover_interrupted`).
+    Returns the number of rows added. On any error, also Ctrl-C, the appends
+    are undone and the error is re-raised; :class:`UndoFailed` is raised if
+    they cannot be (if a file fails the check, none is cut). The caller holds ``lock``.
     """
     ratings: List[str] = []
     provenance: List[str] = []
@@ -687,19 +750,21 @@ def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date) 
         _Write(path.resolve(), path.stat().st_size if path.exists() else None, _payload(path, lines, header))
         for path, lines, header in planned
     ]
-    journal = data_dir / JOURNAL_FILE
+    if lock is not None:
+        domains = ", ".join(v.domain for v in verdicts if v.outcome == ADDABLE) or "nessuna"
+        with lock.open("a", encoding="utf-8") as f:
+            f.write(f"; fonti che stava aggiungendo: {domains}")
     try:
-        journal.write_text(
-            json.dumps([{"path": str(w.path), "size": w.size, "text": w.text} for w in writes]), encoding="utf-8"
-        )
         for w in writes:
             _append(w.path, w.text)
-    except BaseException:
-        for w in writes:
-            w.undo()  # if this fails too, the journal stays and the next --apply retries
-        journal.unlink(missing_ok=True)
+    except BaseException as exc:
+        try:
+            _undo_all(writes)
+        except BaseException as undo_exc:  # also a second Ctrl-C: keep the lock
+            raise UndoFailed(
+                f"{type(exc).__name__}: {exc}; annullamento non riuscito: {type(undo_exc).__name__} {undo_exc}"
+            ) from exc
         raise
-    journal.unlink()
     for v in verdicts:
         if v.outcome == ADDABLE:
             v.outcome = ADDED
@@ -731,10 +796,15 @@ def render(verdicts: List[Verdict], applied: bool) -> str:
     return "\n".join(lines)
 
 
+def guarded_fetch(url: str, client: httpx.Client) -> str:
+    """The collector's guarded fetch, also refusing MBFC at every hop."""
+    return fetch_feed(url, client, max_bytes=DEFAULT_MAX_BYTES, on_hop=_refuse_mbfc)
+
+
 def _default_fetch(timeout: float, user_agent: str) -> Fetch:
     def fetch(url: str) -> str:
         with httpx.Client(timeout=timeout, headers={"User-Agent": user_agent}) as client:
-            return fetch_feed(url, client, max_bytes=DEFAULT_MAX_BYTES)
+            return guarded_fetch(url, client)
 
     return fetch
 
@@ -767,40 +837,43 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
     for name in (RATINGS_FILE, PROVENANCE_FILE, LABELS_FILE):
         if not (args.data_dir / name).is_file():
             return _error(f"non trovo {args.data_dir / name}: lancia il comando dalla cartella del repository.")
-    try:
-        recovered = recover_interrupted(args.data_dir, restore=args.apply)
+    today = today or datetime.now(timezone.utc).date()
+    fetch = fetch or _default_fetch(args.timeout, args.user_agent)
+    log_path = args.log or (args.data_dir / LOG_FILE)
+    lock = args.data_dir / LOCK_FILE
+
+    def check() -> List[Verdict]:
         candidates = read_candidates(args.candidates)
-        reg = load_registry(args.data_dir)
+        return evaluate(candidates, load_registry(args.data_dir), fetch, today)
+
+    try:
+        if not args.apply:
+            if lock.exists():
+                raise InputError(_lock_message(lock, log_path))
+            print(render(check(), applied=False))
+            print(
+                "\nPROVA: nessun file è stato modificato. Per scrivere le righe aggiungibili, rilanciare con --apply."
+            )
+            return 0
+        with _exclusive(args.data_dir, log_path) as held:
+            verdicts = check()
+            n = apply(verdicts, args.data_dir, log_path, today, held)
     except InputError as exc:
         return _error(str(exc))
+    except UndoFailed as exc:
+        return _error(
+            f"scrittura non riuscita, e i file NON sono tornati come prima ({exc}). Che cosa fare:\n"
+            + _repair_steps(lock, log_path)
+        )
     except UnicodeDecodeError:
         return _error(f"un file in {args.data_dir} non è in UTF-8. Ripristinalo (git checkout) prima di continuare.")
     except OSError as exc:
-        return _error(f"non riesco a leggere un file ({exc}). Se è aperto in Excel, chiudilo e rilancia.")
-    if recovered:
-        print(recovered + "\n")
-
-    today = today or datetime.now(timezone.utc).date()
-    verdicts = evaluate(candidates, reg, fetch or _default_fetch(args.timeout, args.user_agent), today)
-
-    if not args.apply:
-        print(render(verdicts, applied=False))
-        print("\nPROVA: nessun file è stato modificato. Per scrivere le righe aggiungibili, rilanciare con --apply.")
-        return 0
-
-    log_path = args.log or (args.data_dir / LOG_FILE)
-    try:
-        n = apply(verdicts, args.data_dir, log_path, today)
-    except Exception as exc:
-        if (args.data_dir / JOURNAL_FILE).exists():
-            return _error(
-                f"scrittura non riuscita ({type(exc).__name__}: {exc}) e i file non sono ancora stati ripristinati. "
-                "Chiudi i programmi che li tengono aperti e rilancia con --apply: il comando li riporta come erano."
-            )
         return _error(
-            f"scrittura non riuscita ({type(exc).__name__}: {exc}). Nessun file è stato cambiato. "
-            "Controlla che i file non siano aperti in Excel o in un altro programma, poi rilancia."
+            f"non riesco a leggere o scrivere un file ({type(exc).__name__}: {exc}). Le righe nuove non sono state "
+            "aggiunte. Controlla che i file non siano aperti in Excel o in un altro programma, poi rilancia."
         )
+    except KeyboardInterrupt:
+        return _error("interrotto. Le righe nuove non sono state aggiunte.")
     print(render(verdicts, applied=True))
     print(f"\nAPPLICATO: {n} fonte/i aggiunta/e in {RATINGS_FILE}, {PROVENANCE_FILE} e {LABELS_FILE}.")
     print(f"Registro aggiornato: {log_path} (data {today.isoformat()}, una riga per candidata).")

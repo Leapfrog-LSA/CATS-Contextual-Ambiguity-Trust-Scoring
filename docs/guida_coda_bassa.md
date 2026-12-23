@@ -55,7 +55,9 @@ Regole:
   strumento non indovina e non corregge il rating.
 - Il dominio di `site_url` deve essere lo stesso di `domain`.
 - La data va scritta proprio così: `2027-01-15` (anno, mese, giorno).
-- Il nome (`name`) non deve essere già usato da un'altra fonte del registro.
+- Il nome (`name`) non deve essere già usato da un'altra fonte del registro e
+  non può cominciare con `=`, `+`, `-` o `@` (Excel lo leggerebbe come una
+  formula).
 - Se non conosci il feed, lascia vuoto `rss_url`. Lo strumento lo cerca nella
   homepage. Se non lo trova, te lo dice: scrivi tu l'indirizzo e rilancia.
 - Se usi Excel, scegli **Salva con nome → "CSV UTF-8 (delimitato da
@@ -116,8 +118,12 @@ Il comando ricontrolla tutto e poi:
 
 Le scritture avvengono **tutte o nessuna**. Se qualcosa va storto (disco pieno,
 un file aperto in Excel), il comando rimette i file come erano e te lo dice.
-Se il computer si spegne a metà, al prossimo `--apply` il comando rimette i
-file come erano e poi ripete l'aggiunta.
+Se invece il computer si spegne a metà, resta un file di blocco,
+`data/.add_low_tail.lock`. Finché c'è, il comando si ferma, non tocca nulla e
+ti scrive i passi da fare: guardare che cosa è cambiato, togliere le righe
+lasciate a metà, cancellare il file di blocco e rilanciare. Non cancellare il
+file di blocco prima di aver guardato. Se hai un dubbio, chiedi a una sessione
+di Claude Code. Per non rischiare, fai il commit dopo ogni applicazione.
 
 Puoi rilanciarlo sullo stesso file: le fonti già aggiunte risultano
 `GIÀ PRESENTE` e non vengono ripetute. Il registro invece cresce a ogni
@@ -158,7 +164,9 @@ applicazione, perché registra ogni tentativo.
 
 - Non calcola né mostra punteggi, segnali, `silence` o quanto spesso una fonte
   pubblica. Non ordina le candidate.
-- Non apre indirizzi di MBFC. Non corregge e non completa i rating.
+- Non apre indirizzi di MBFC, nemmeno se il sito o il feed di una fonte vi
+  rimanda: in quel caso la fonte è `SALTATA`. Non corregge e non completa i
+  rating.
 - Non legge `data/disinfo_sources.csv`: una fonte che compare solo lì è
   trattata come nuova.
 - Non riscrive i file del registro e non tocca il catalogo

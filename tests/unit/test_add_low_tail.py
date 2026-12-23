@@ -5,6 +5,7 @@ import csv
 import json
 import re
 import shutil
+import subprocess
 import sys
 from datetime import date
 from pathlib import Path
@@ -13,7 +14,6 @@ import httpx
 import pytest
 
 import cats.calibration.add_low_tail as mod
-from cats.calibration.collect_rss import fetch_feed
 
 REPO_DATA = Path(__file__).resolve().parents[2] / "data"
 TODAY = date(2027, 2, 1)
@@ -86,11 +86,11 @@ def _candidates(tmp_path: Path, *rows: str, header: str = HEADER) -> Path:
 
 
 def _fetch(handler):
-    """A fetch that goes through the real collect_rss.fetch_feed, on fake responses."""
+    """A fetch that goes through the tool's own guarded_fetch (real fetch_feed), on fake responses."""
 
     def fetch(url: str) -> str:
         with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-            return fetch_feed(url, client)
+            return mod.guarded_fetch(url, client)
 
     return fetch
 
@@ -182,7 +182,12 @@ def test_low_maps_to_30_and_rating_case_is_accepted(tmp_path, capsys):
 @pytest.mark.parametrize("domain", ["known.example", "WWW.Known.Example", "https://www.known.example/path"])
 def test_duplicate_by_normalised_host(tmp_path, capsys, domain):
     data = _data_dir(tmp_path)
-    row = _row(domain, mbfc_url="https://mediabiasfactcheck.com/known/", site_url="https://www.known.example")
+    row = _row(
+        domain,
+        mbfc_url="https://mediabiasfactcheck.com/known/",
+        site_url="https://www.known.example",
+        rss_url="https://other.example/feed/",  # so that only the host can match
+    )
     rc, out = _run(tmp_path, data, _candidates(tmp_path, row), capsys=capsys)
     assert rc == 0
     assert "GIÀ PRESENTE" in out and "known.example" in out and "labels.jsonl" in out
@@ -285,6 +290,10 @@ def test_incomplete_row_is_rejected(tmp_path, capsys, field, expected):
         ({"site_url": "https://other.example"}, "non coincidono"),
         ({"rss_url": "ftp://nuova.example/feed"}, "rss_url non è un indirizzo http(s)"),
         ({"source_type": "blog"}, "source_type non ammesso"),
+        ({"name": "=HYPERLINK(1)"}, "il nome (name) non può cominciare"),
+        ({"name": "@cmd"}, "il nome (name) non può cominciare"),
+        ({"name": "A\u2028B"}, "carattere di controllo"),
+        ({"rss_url": "https://mediabiasfactcheck.com%2f.nuova.example/feed"}, "rss_url non è un indirizzo"),
     ],
 )
 def test_invalid_fields_are_rejected(tmp_path, capsys, kw, expected):
@@ -571,16 +580,21 @@ def test_apply_is_all_or_nothing(tmp_path, capsys, monkeypatch, fail_on):
 
     monkeypatch.setattr(mod, "_append", flaky)
     rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
-    assert rc == 2 and "Nessun file è stato cambiato" in err
-    assert _snapshot(data) == before  # byte-identical, no log, no journal
+    assert rc == 2 and "Le righe nuove non sono state aggiunte" in err
+    assert _snapshot(data) == before  # byte-identical, no log, no lock
 
     monkeypatch.setattr(mod, "_append", real)
     rc, out, _ = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
     assert rc == 0 and "AGGIUNTA" in out  # the re-run adds it: no half-added source left behind
 
 
+def _apply_main(tmp_path, data, domain="nuova.example"):
+    argv = ["--candidates", str(_candidates(tmp_path, _row(domain))), "--data-dir", str(data), "--apply"]
+    return mod.main(argv, fetch=_fetch(_ok_handler), today=TODAY)
+
+
 def _killed_after(monkeypatch, tmp_path, data, n):
-    """Leave data/ as a run killed outright after ``n`` appends would: journal present, nothing undone."""
+    """Leave data/ as a run killed outright after ``n`` appends would: lock present, nothing undone."""
     real, calls = mod._append, {"n": 0}
 
     def dying(path, text):
@@ -588,50 +602,161 @@ def _killed_after(monkeypatch, tmp_path, data, n):
             raise KeyboardInterrupt
         calls["n"] += 1
         real(path, text)
+        if n == 4 and calls["n"] == 4:
+            raise KeyboardInterrupt
+
+    def no_undo(writes):
+        raise OSError("killed")
 
     with monkeypatch.context() as m:
         m.setattr(mod, "_append", dying)
-        m.setattr(mod._Write, "undo", lambda self: (_ for _ in ()).throw(SystemExit("killed")))
-        with pytest.raises(SystemExit):
-            argv = ["--candidates", str(_candidates(tmp_path, _row())), "--data-dir", str(data), "--apply"]
-            mod.main(argv, fetch=_fetch(_ok_handler), today=TODAY)
-    assert (data / mod.JOURNAL_FILE).exists()
+        m.setattr(mod, "_undo_all", no_undo)
+        assert _apply_main(tmp_path, data) == 2
+    assert (data / mod.LOCK_FILE).exists()
 
 
-@pytest.mark.parametrize("n", [0, 1, 2, 3])
-def test_killed_apply_is_undone_by_the_next_apply(tmp_path, capsys, monkeypatch, n):
+@pytest.mark.parametrize("n", [0, 1, 2, 3, 4])
+@pytest.mark.parametrize("domain", ["nuova.example", "altra.example"])
+def test_after_a_kill_nothing_is_touched_until_the_maintainer_has_looked(tmp_path, capsys, monkeypatch, n, domain):
     data = _data_dir(tmp_path)
-    before = _snapshot(data)
     _killed_after(monkeypatch, tmp_path, data, n)
+    with (data / "labels.jsonl").open("ab") as f:  # and a legitimate edit made since
+        f.write(b'{"source_id": "X", "url": "https://x.example"}\n')
     halfway = _snapshot(data)
-
-    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys)  # dry run: refuses, writes nothing
-    assert rc == 2 and "si è interrotta a metà" in err and _snapshot(data) == halfway
-
-    rc, out, _ = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
-    assert rc == 0 and "riportati come erano prima" in out and "AGGIUNTA" in out
-    assert not (data / mod.JOURNAL_FILE).exists() and len(_log_rows(data)) == 1
-    for name in ("ratings.csv", "ratings_provenance.csv", "labels.jsonl"):
-        new = (data / name).read_bytes()
-        assert new.startswith(before[name]) and new.count(b"\n") == before[name].count(b"\n") + 1, name
+    capsys.readouterr()
+    for apply in (False, True):  # same or different candidates: same refusal, every byte left as it is
+        rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row(domain)), capsys, apply=apply)
+        assert rc == 2 and out == "" and "non ha toccato nessun file" in err
+        assert "git restore" in err and "NON usare git restore" in err and "nuova.example" in err
+        assert _snapshot(data) == halfway
 
 
-def test_recovery_never_cuts_rows_it_did_not_write(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("content", [b"", b"null", b"[1]", b'[{"path": "/etc/hosts", "size": 1}]', b"\xff\x00"])
+def test_lock_content_is_never_trusted(tmp_path, capsys, content):
     data = _data_dir(tmp_path)
-    _killed_after(monkeypatch, tmp_path, data, 0)
-    with (data / "ratings.csv").open("ab") as f:  # e.g. a git pull after the crash
-        f.write(b"other.example,High\r\n")
+    (data / mod.LOCK_FILE).write_bytes(content)
     before = _snapshot(data)
+    rc, _, _ = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2 and _snapshot(data) == before
+
+
+def test_copied_data_dir_never_reaches_the_original(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    _killed_after(monkeypatch, tmp_path, data, 2)
+    before = _snapshot(data)
+    copy = tmp_path / "copy"
+    shutil.copytree(data, copy)
+    assert _main_err(tmp_path, copy, _candidates(tmp_path, _row()), capsys, apply=True)[0] == 2
+    assert _snapshot(data) == before and _snapshot(copy) == before
+
+
+@pytest.mark.parametrize("during", ["check", "append"])
+def test_a_second_apply_is_refused_while_the_first_runs(tmp_path, capsys, monkeypatch, during):
+    data = _data_dir(tmp_path)
+    second = []
+    target = {"check": "load_registry", "append": "_append"}[during]
+    real = getattr(mod, target)
+
+    def interleaved(*a):
+        if not second:
+            second.append(None)
+            second[0] = _apply_main(tmp_path, data)
+        return real(*a)
+
+    monkeypatch.setattr(mod, target, interleaved)
+    assert _apply_main(tmp_path, data) == 0
+    assert second == [2]
+    for name in ("ratings.csv", "ratings_provenance.csv", "labels.jsonl"):
+        assert (data / name).read_text(encoding="utf-8").count("\n") == (3 if name != "labels.jsonl" else 2), name
+    assert len(_log_rows(data)) == 1 and not (data / mod.LOCK_FILE).exists()
+
+
+@pytest.mark.parametrize("tamper", ["extra row", "shortened", "deleted"])
+def test_undo_checks_every_file_before_cutting_any(tmp_path, capsys, monkeypatch, tamper):
+    data = _data_dir(tmp_path)
+    labels = data / "labels.jsonl"
+    real, state = mod._append, {}
+
+    def failing(path, text):
+        if path.name == mod.LOG_FILE:  # three files written; another program changes the last one; then we fail
+            if tamper == "extra row":
+                labels.write_bytes(labels.read_bytes() + b"other\n")
+            elif tamper == "shortened":
+                labels.write_bytes(labels.read_bytes()[:10])
+            else:
+                labels.unlink()
+            state.update(_snapshot(data))
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(mod, "_append", failing)
     rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
-    assert rc == 2 and "è stato modificato dopo l'interruzione" in err
+    assert rc == 2 and "NON sono tornati come prima" in err and "git diff" in err
+    assert _snapshot(data) == state and mod.LOCK_FILE in state  # nothing cut, lock kept
+
+
+def test_ctrl_c_is_undone_and_a_second_ctrl_c_keeps_the_lock(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    real = mod._append
+
+    def interrupted(path, text):
+        real(path, text)
+        if path.name == "labels.jsonl":
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(mod, "_append", interrupted)
+    assert _apply_main(tmp_path, data) == 2
+    assert _snapshot(data) == before
+    monkeypatch.setattr(mod._Write, "undo", lambda self: (_ for _ in ()).throw(KeyboardInterrupt()))
+    assert _apply_main(tmp_path, data) == 2
+    assert (data / mod.LOCK_FILE).exists()
+
+
+def test_input_error_during_apply_releases_the_lock(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    empty = tmp_path / "empty.csv"
+    empty.write_bytes(b"")
+    assert _main_err(tmp_path, data, empty, capsys, apply=True)[0] == 2
     assert _snapshot(data) == before
 
 
-def test_unreadable_journal_means_nothing_was_written(tmp_path, capsys):
+@pytest.mark.parametrize("host", ["mediabiasfactcheck.com", "www.mediabiasfactcheck.com", "MediaBiasFactCheck.com."])
+@pytest.mark.parametrize("rss", ["https://nuova.example/feed/", ""])
+def test_redirect_to_mbfc_is_refused_before_it_is_requested(tmp_path, capsys, host, rss):
     data = _data_dir(tmp_path)
-    (data / mod.JOURNAL_FILE).write_text('[{"path": "/x', encoding="utf-8")
-    rc, out, _ = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
-    assert rc == 0 and "AGGIUNTA" in out and not (data / mod.JOURNAL_FILE).exists()
+    hosts = []
+
+    def handler(request):
+        hosts.append(request.url.host)
+        return httpx.Response(302, headers={"location": f"https://{host}/feed/"})
+
+    _, out = _run(tmp_path, data, _candidates(tmp_path, _row(rss_url=rss)), handler=handler, capsys=capsys)
+    assert "SALTATA" in out and "rimanda a un indirizzo di MBFC" in out
+    assert hosts == ["nuova.example"]
+
+
+def test_curl_fallback_does_not_follow_a_redirect_to_mbfc(tmp_path, capsys, monkeypatch):
+    requested = []
+
+    def fake_curl(cmd, **kw):
+        requested.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, 0, b"", b"302 https://mediabiasfactcheck.com/feed/")
+
+    monkeypatch.setattr("cats.calibration.collect_rss.shutil.which", lambda name: "/usr/bin/curl")
+    monkeypatch.setattr("cats.calibration.collect_rss.subprocess.run", fake_curl)
+    data = _data_dir(tmp_path)
+    _, out = _run(tmp_path, data, _candidates(tmp_path, _row()), handler=lambda r: httpx.Response(403), capsys=capsys)
+    assert "SALTATA" in out and requested == ["https://nuova.example/feed/"]
+
+
+def test_raw_domain_of_an_invalid_row_never_reaches_report_or_log(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    cand = _candidates(tmp_path, _row("=cmd|x", site_url="https://x.example"), _row("a\x00b.example"))
+    _run(tmp_path, data, cand, apply=True, capsys=capsys)
+    assert [r["domain"] for r in _log_rows(data)] == ["(dominio non valido)"] * 2
+    assert b"\x00" not in (data / mod.LOG_FILE).read_bytes()
 
 
 def test_redirect_without_location_and_invalid_url_are_per_row_skips(tmp_path, capsys):

@@ -158,9 +158,9 @@ python -m cats.calibration.add_low_tail --candidates my_candidates.csv --apply
   inferred or corrected (letter case is normalised to the files' spelling).
 - **MBFC:** never requested. `mbfc_url` is only checked to be an MBFC address;
   a `domain`, `site_url` or `rss_url` on MBFC is refused and a feed link on
-  MBFC found on a homepage is ignored. Redirect hops inside
-  `collect_rss.fetch_feed` are checked for public addresses, not for the MBFC
-  host. The MBFC terms are left to counsel.
+  MBFC found on a homepage is ignored. A redirect to MBFC is refused before
+  it is requested (`on_hop` in `collect_rss.fetch_feed`). The MBFC terms are
+  left to counsel.
 - **Four outcomes**, each reported and, with `--apply`, logged:
   - `aggiungibile` / `aggiunta`;
   - `già presente` — normalised host (lowercase, no `www.`, no trailing dot,
@@ -188,9 +188,10 @@ python -m cats.calibration.add_low_tail --candidates my_candidates.csv --apply
 - **Append-only, all or nothing:** `data/ratings.csv`,
   `data/ratings_provenance.csv` (both CRLF, kept) and `data/labels.jsonl`
   only get new lines at the end. The four appends (with the log) are undone
-  on any error, and a run killed outright is undone by the next `--apply`,
-  which removes only bytes that run was appending
-  (a journal, `data/.add_low_tail_pending.json`, exists only while writing).
+  on any error, after checking all four files. `--apply` holds a lock,
+  `data/.add_low_tail.lock` (git-ignored), so two runs cannot overlap. A run
+  killed outright leaves it behind; the command then refuses to run, touches
+  nothing and prints the `git diff` / `git restore` steps to follow by hand.
   A re-run on the same file adds nothing new. `data/Fonti_OSINT.csv` is not
   touched, so — like the curated low tail above — these rows are not
   reproduced by `label_from_ratings`.

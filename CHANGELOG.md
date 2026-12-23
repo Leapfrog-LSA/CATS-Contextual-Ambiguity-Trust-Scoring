@@ -18,7 +18,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - **Chosen by rating alone.** Only MBFC `Low` / `Very Low`, mapped by the
     existing `map_label`; any other or missing rating makes the row invalid.
     No score, signal, silence value or publishing frequency is computed or
-    shown, and rows keep the file order. No MBFC address is requested.
+    shown, and rows keep the file order. No MBFC address is requested, not
+    even through a redirect: `collect_rss.fetch_feed` gains an optional
+    `on_hop` check, unused by its other callers.
   - **Exclusions** only for a source already present in
     `labels.jsonl`, `ratings.csv` or `ratings_provenance.csv` (normalised
     host, or the same feed), or a feed that cannot be fetched or parsed.
@@ -26,8 +28,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `fetch_feed` (non-public addresses refused) and `parse_feed`.
   - **Dry run by default.** `--apply` appends to `data/ratings.csv`,
     `data/ratings_provenance.csv` and `data/labels.jsonl` (existing bytes
-    and line endings kept; all or nothing, undone on error or by the next
-    run after a crash; re-runs add no duplicate) and logs every row to
+    and line endings kept; all or nothing; one run at a time; re-runs add
+    no duplicate) and logs every row to
     `data/low_tail_additions_log.csv` with date, domain, outcome and reason.
   - Errors in the input files are explained in Italian, without a traceback.
   - Maintainer guide in Italian: `docs/guida_coda_bassa.md`; runbook
