@@ -113,7 +113,7 @@ python -m cats.calibration.collect_rss --labels data/labels.jsonl --out labelled
 Created by the first `python -m cats.calibration.add_low_tail --apply` (it does
 not exist until then). One line per candidate per applied run:
 `date,domain,outcome,reason`, date in UTC, outcome `aggiunta` / `già presente`
-/ `saltata`. Append-only and versioned; the date identifies sources added after
+/ `saltata` (feed problem) / `non valida` (input error, not an exclusion). Append-only and versioned; the date identifies sources added after
 2026-09-30, which are not scored in the January 2027 run. See
 [`guida_coda_bassa.md`](../docs/guida_coda_bassa.md).
 

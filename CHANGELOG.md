@@ -12,21 +12,24 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Low-tail intake command for the spring 2027 attempt**
   (`python -m cats.calibration.add_low_tail`). It reads a hand-filled CSV of
   candidate sources (domain, MBFC rating, MBFC page URL, date read, site URL,
-  feed URL if known) and says for each row: addable, already present, or
-  skipped with the reason.
+  feed URL if known) and gives each row one of four outcomes: addable,
+  already present, skipped (feed not fetchable, not parseable or not found),
+  or invalid (an input error to correct).
   - **Chosen by rating alone.** Only MBFC `Low` / `Very Low`, mapped by the
-    existing `map_label`; any other or missing rating rejects the row. No
-    score, signal, silence value or publishing frequency is computed or
-    shown, and rows keep the file order. MBFC is never contacted.
-  - **Skips** only for an incomplete row, a rating not allowed, a duplicate
-    (normalised host, name or feed; `disinfo_sources.csv` is read only for
-    this) or a feed that cannot be fetched or parsed. Feeds go through the
-    collector's own `fetch_feed` (non-public addresses refused) and
-    `parse_feed`.
+    existing `map_label`; any other or missing rating makes the row invalid.
+    No score, signal, silence value or publishing frequency is computed or
+    shown, and rows keep the file order. No MBFC address is requested.
+  - **Exclusions** only for a source already present in
+    `labels.jsonl`, `ratings.csv` or `ratings_provenance.csv` (normalised
+    host, or the same feed), or a feed that cannot be fetched or parsed.
+    `disinfo_sources.csv` is not read. Feeds go through the collector's own
+    `fetch_feed` (non-public addresses refused) and `parse_feed`.
   - **Dry run by default.** `--apply` appends to `data/ratings.csv`,
     `data/ratings_provenance.csv` and `data/labels.jsonl` (existing bytes
-    and line endings kept; re-runs add no duplicate) and logs every row to
+    and line endings kept; all or nothing, undone on error or by the next
+    run after a crash; re-runs add no duplicate) and logs every row to
     `data/low_tail_additions_log.csv` with date, domain, outcome and reason.
+  - Errors in the input files are explained in Italian, without a traceback.
   - Maintainer guide in Italian: `docs/guida_coda_bassa.md`; runbook
     section in `docs/dataset_expansion_runbook.md`; template and fake
     example in `examples/`.

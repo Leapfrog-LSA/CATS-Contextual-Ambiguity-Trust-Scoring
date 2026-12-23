@@ -60,7 +60,7 @@ def _data_dir(tmp_path: Path) -> Path:
     return d
 
 
-def _row(domain="nuova.example", **kw) -> str:
+def _vals(domain="nuova.example", **kw) -> list:
     vals = {
         "domain": domain,
         "name": "",
@@ -72,7 +72,11 @@ def _row(domain="nuova.example", **kw) -> str:
         "source_type": "",
     }
     vals.update(kw)
-    return ",".join(vals[c] for c in HEADER.split(","))
+    return [vals[c] for c in HEADER.split(",")]
+
+
+def _row(domain="nuova.example", **kw) -> str:
+    return ",".join(_vals(domain, **kw))
 
 
 def _candidates(tmp_path: Path, *rows: str, header: str = HEADER) -> Path:
@@ -184,10 +188,27 @@ def test_duplicate_by_normalised_host(tmp_path, capsys, domain):
     assert "GIÀ PRESENTE" in out and "known.example" in out and "labels.jsonl" in out
 
 
-def test_duplicate_in_disinfo_registry_only(tmp_path, capsys):
+def test_domain_only_in_disinfo_registry_is_not_a_duplicate(tmp_path, capsys):
+    """disinfo_sources.csv is not read: being listed there is not a reason to skip (protocol: rating alone)."""
     data = _data_dir(tmp_path)
     _, out = _run(tmp_path, data, _candidates(tmp_path, _row("clone.example")), capsys=capsys)
-    assert "GIÀ PRESENTE" in out and "disinfo_sources.csv" in out
+    assert "AGGIUNGIBILE" in out and "disinfo" not in out
+
+
+def test_disinfo_registry_is_never_opened(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    opened = []
+    real_open = Path.open
+
+    def spy(self, *a, **kw):
+        opened.append(self.name)
+        return real_open(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "open", spy)
+    real_read = Path.read_text
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **kw: opened.append(self.name) or real_read(self, *a, **kw))
+    _run(tmp_path, data, _candidates(tmp_path, _row("clone.example")), apply=True, capsys=capsys)
+    assert "disinfo_sources.csv" not in opened and "labels.jsonl" in opened
 
 
 def test_duplicate_feed_and_name_and_within_the_same_file(tmp_path, capsys):
@@ -195,14 +216,14 @@ def test_duplicate_feed_and_name_and_within_the_same_file(tmp_path, capsys):
     cand = _candidates(
         tmp_path,
         _row("a.example", rss_url="https://known.example/feed"),  # same feed as Known
-        _row("b.example", name="known"),  # same source_id as Known (case-insensitive)
+        _row("b.example", name="known"),  # same source_id as Known (case-insensitive): input conflict
         _row("c.example"),
         _row("www.c.example", site_url="https://c.example"),  # repeats row 4 by host
     )
     _, out = _run(tmp_path, data, cand, capsys=capsys)
     blocks = re.split(r"^riga ", out, flags=re.M)[1:]
     assert "GIÀ PRESENTE" in blocks[0] and "feed" in blocks[0]
-    assert "GIÀ PRESENTE" in blocks[1] and "nome" in blocks[1]
+    assert "NON VALIDA" in blocks[1] and "nome già usato da un'altra fonte" in blocks[1]
     assert "AGGIUNGIBILE" in blocks[2]
     assert "GIÀ PRESENTE" in blocks[3] and "ripete la riga 4 di questo file" in blocks[3]
 
@@ -213,9 +234,9 @@ def test_rating_not_allowed_is_rejected(tmp_path, capsys, rating):
     data = _data_dir(tmp_path)
     before = _snapshot(data)
     _, out = _run(tmp_path, data, _candidates(tmp_path, _row(mbfc_rating=rating)), apply=True, capsys=capsys)
-    assert "SALTATA" in out and "rating non ammesso" in out
+    assert "NON VALIDA" in out and "rating non ammesso" in out
     assert {k: v for k, v in _snapshot(data).items() if k != mod.LOG_FILE} == before
-    assert _log_rows(data)[0]["outcome"] == "saltata"
+    assert _log_rows(data)[0]["outcome"] == "non valida"
 
 
 @pytest.mark.parametrize(
@@ -237,7 +258,7 @@ def test_incomplete_row_is_rejected(tmp_path, capsys, field, expected):
         handler=lambda r: calls.append(r) or httpx.Response(200, text=RSS),
         capsys=capsys,
     )
-    assert "SALTATA" in out and "riga incompleta" in out and expected in out
+    assert "NON VALIDA" in out and "riga incompleta" in out and expected in out
     assert calls == []  # an incomplete row is never fetched
 
 
@@ -246,7 +267,21 @@ def test_incomplete_row_is_rejected(tmp_path, capsys, field, expected):
     [
         ({"mbfc_url": "https://example.org/rating"}, "non è una pagina di mediabiasfactcheck.com"),
         ({"retrieved": "15/01/2027"}, "data di lettura non valida"),
-        ({"retrieved": "2027-03-01"}, "data di lettura nel futuro"),
+        ({"retrieved": "20270115"}, "data di lettura non valida"),
+        ({"retrieved": "2027-W02-5"}, "data di lettura non valida"),
+        ({"retrieved": "2027-02-31"}, "data di lettura non valida"),
+        ({"retrieved": "2027-02-03"}, "data di lettura nel futuro"),
+        ({"site_url": "http://[bad"}, "site_url non è un indirizzo http(s)"),
+        ({"rss_url": "http://[::1"}, "rss_url non è un indirizzo http(s)"),
+        ({"mbfc_url": "https://[x"}, "non è una pagina di mediabiasfactcheck.com"),
+        ({"domain": "=cmd|x", "site_url": "https://x.example"}, "non è un nome di sito valido"),
+        ({"domain": "localhost", "site_url": "https://localhost"}, "non è un nome di sito valido"),
+        ({"mbfc_url": "https://mediabiasfactcheck.com/x/\n,evil.example,High"}, "a capo"),
+        ({"rss_url": "https://mediabiasfactcheck.com/mb/feed/"}, "rss_url è un indirizzo di MBFC"),
+        (
+            {"domain": "mediabiasfactcheck.com", "site_url": "https://mediabiasfactcheck.com"},
+            "il dominio è quello di MBFC",
+        ),
         ({"site_url": "https://other.example"}, "non coincidono"),
         ({"rss_url": "ftp://nuova.example/feed"}, "rss_url non è un indirizzo http(s)"),
         ({"source_type": "blog"}, "source_type non ammesso"),
@@ -254,16 +289,77 @@ def test_incomplete_row_is_rejected(tmp_path, capsys, field, expected):
 )
 def test_invalid_fields_are_rejected(tmp_path, capsys, kw, expected):
     data = _data_dir(tmp_path)
-    _, out = _run(tmp_path, data, _candidates(tmp_path, _row(**kw)), capsys=capsys)
-    assert "SALTATA" in out and expected in out
+    calls = []
+    handler = lambda r: calls.append(r) or httpx.Response(200, text=RSS)  # noqa: E731
+    p = tmp_path / "c.csv"
+    with p.open("w", encoding="utf-8", newline="") as f:  # csv quoting keeps a line break inside one field
+        w = csv.writer(f)
+        w.writerow(HEADER.split(","))
+        w.writerow(_vals(**kw))
+    rc, out = _run(tmp_path, data, p, handler=handler, apply=True, capsys=capsys)
+    assert rc == 0 and "NON VALIDA" in out and expected in out
+    assert calls == []  # an invalid row is never fetched
+    for name in ("ratings.csv", "ratings_provenance.csv", "labels.jsonl"):
+        assert b"evil" not in (data / name).read_bytes() and b"cmd" not in (data / name).read_bytes()
 
 
-def test_missing_required_column_stops_before_any_row(tmp_path, capsys):
+def test_retrieved_today_local_time_after_utc_midnight_is_accepted(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    _, out = _run(tmp_path, data, _candidates(tmp_path, _row(retrieved="2027-02-02")), capsys=capsys)
+    assert "AGGIUNGIBILE" in out
+
+
+def _main_err(tmp_path, data, cand, capsys, apply=False):
+    argv = ["--candidates", str(cand), "--data-dir", str(data)] + (["--apply"] if apply else [])
+    rc = mod.main(argv, fetch=_fetch(_ok_handler), today=TODAY)
+    captured = capsys.readouterr()
+    return rc, captured.out, captured.err
+
+
+def test_missing_required_column_stops_with_an_italian_message(tmp_path, capsys):
     data = _data_dir(tmp_path)
     cand = _candidates(tmp_path, "nuova.example,Very Low", header="domain,mbfc_rating")
-    with pytest.raises(SystemExit):
-        mod.main(["--candidates", str(cand), "--data-dir", str(data)], fetch=_fetch(_ok_handler), today=TODAY)
-    assert "mbfc_url" in capsys.readouterr().err
+    rc, out, err = _main_err(tmp_path, data, cand, capsys)
+    assert rc == 2 and out == ""
+    assert err.startswith("ERRORE:") and "mancano le colonne" in err and "mbfc_url" in err
+    assert "low_tail_candidates_template.csv" in err and "usage" not in err
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        ("domain,name\n".encode("cp1252") + "caffè.example,Caffè".encode("cp1252"), "non è in UTF-8"),
+        (HEADER.encode("utf-16"), "non è in UTF-8"),
+        (b"", "è vuoto"),
+        (HEADER.replace(",", "\t").encode(), "mancano le colonne"),
+    ],
+)
+def test_unreadable_candidates_file_gives_an_italian_message(tmp_path, capsys, content, expected):
+    data = _data_dir(tmp_path)
+    cand = tmp_path / "bad.csv"
+    cand.write_bytes(content)
+    rc, _, err = _main_err(tmp_path, data, cand, capsys)
+    assert rc == 2 and expected in err and "Traceback" not in err and "usage" not in err
+
+
+def test_missing_candidates_file_names_the_template(tmp_path, capsys):
+    rc, _, err = _main_err(tmp_path, _data_dir(tmp_path), tmp_path / "nope.csv", capsys)
+    assert rc == 2 and "non trovo il file delle candidate" in err and "template" in err
+
+
+def test_registry_csv_without_domain_column_stops(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    (data / "ratings.csv").write_text("domain;rating\nknown.example;High\n", encoding="utf-8")
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys)
+    assert rc == 2 and "non ha la colonna 'domain'" in err
+
+
+def test_malformed_labels_jsonl_names_the_line(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    with (data / "labels.jsonl").open("a", encoding="utf-8") as f:
+        f.write("{broken\n")
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys)
+    assert rc == 2 and "riga 2" in err and "non è una riga JSON valida" in err
 
 
 def test_semicolon_csv_with_bom_and_blank_rows(tmp_path, capsys):
@@ -315,8 +411,8 @@ def test_feed_on_internal_address_is_refused(tmp_path, capsys, monkeypatch):
     "body,expected",
     [
         ("<html><body>Not a feed</body></html>", "feed non interpretabile"),
-        ('<?xml version="1.0"?><!DOCTYPE rss><rss><channel><item/></channel></rss>', "DTD"),
-        ('<?xml version="1.0"?><rss><channel><title>empty</title></channel></rss>', "no <item>/<entry>"),
+        ('<?xml version="1.0"?><!DOCTYPE rss><rss><channel><item/></channel></rss>', "contiene una DTD"),
+        ('<?xml version="1.0"?><rss><channel><title>empty</title></channel></rss>', "nessun articolo (<item>"),
         ('<?xml version="1.0"?><rss><channel><item><title>no date</title></item></channel></rss>', "nessun articolo"),
     ],
 )
@@ -345,7 +441,7 @@ def test_no_feed_given_and_none_on_homepage_is_skipped(tmp_path, capsys):
     data = _data_dir(tmp_path)
     handler = lambda r: httpx.Response(200, text="<html><head></head></html>")  # noqa: E731
     _, out = _run(tmp_path, data, _candidates(tmp_path, _row(rss_url="")), handler=handler, capsys=capsys)
-    assert "SALTATA" in out and "la homepage non indica nessun feed" in out
+    assert "SALTATA" in out and "feed non trovato" in out and "scrivi tu l'indirizzo del feed in rss_url" in out
 
 
 def test_default_fetch_uses_httpx_client(tmp_path, capsys, monkeypatch):
@@ -377,7 +473,7 @@ def test_rerun_adds_no_duplicate_and_changes_no_existing_row(tmp_path, capsys):
     # The log only grows: the first run's lines stay, the second run's are appended.
     assert after_second[mod.LOG_FILE].startswith(after_first[mod.LOG_FILE])
     second = _log_rows(data)[3:]
-    assert [r["outcome"] for r in second] == ["già presente", "saltata", "già presente"]
+    assert [r["outcome"] for r in second] == ["già presente", "non valida", "già presente"]
 
 
 def test_apply_on_copies_of_the_real_data_files_keeps_every_existing_byte(tmp_path, capsys):
@@ -456,3 +552,163 @@ def test_module_imports_no_scoring_or_signal_code():
     bad = {m for m in imported if m.startswith(("cats.signals", "cats.scoring", "cats.pipeline", "cats.lite"))}
     assert bad == set()
     assert "disinfo" not in " ".join(sorted(imported))
+
+
+# ── Review round 1: robustness ─────────────────────────────────────────────
+@pytest.mark.parametrize("fail_on", [2, 3, 4])
+def test_apply_is_all_or_nothing(tmp_path, capsys, monkeypatch, fail_on):
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    real = mod._append
+    calls = {"n": 0}
+
+    def flaky(path, text):
+        calls["n"] += 1
+        if calls["n"] == fail_on:
+            real(path, text[:5])  # a partial write, then the failure
+            raise OSError("disk full")
+        return real(path, text)
+
+    monkeypatch.setattr(mod, "_append", flaky)
+    rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2 and "Nessun file è stato cambiato" in err
+    assert _snapshot(data) == before  # byte-identical, no log, no journal
+
+    monkeypatch.setattr(mod, "_append", real)
+    rc, out, _ = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 0 and "AGGIUNTA" in out  # the re-run adds it: no half-added source left behind
+
+
+def _killed_after(monkeypatch, tmp_path, data, n):
+    """Leave data/ as a run killed outright after ``n`` appends would: journal present, nothing undone."""
+    real, calls = mod._append, {"n": 0}
+
+    def dying(path, text):
+        if calls["n"] == n:
+            raise KeyboardInterrupt
+        calls["n"] += 1
+        real(path, text)
+
+    with monkeypatch.context() as m:
+        m.setattr(mod, "_append", dying)
+        m.setattr(mod._Write, "undo", lambda self: (_ for _ in ()).throw(SystemExit("killed")))
+        with pytest.raises(SystemExit):
+            argv = ["--candidates", str(_candidates(tmp_path, _row())), "--data-dir", str(data), "--apply"]
+            mod.main(argv, fetch=_fetch(_ok_handler), today=TODAY)
+    assert (data / mod.JOURNAL_FILE).exists()
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 3])
+def test_killed_apply_is_undone_by_the_next_apply(tmp_path, capsys, monkeypatch, n):
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    _killed_after(monkeypatch, tmp_path, data, n)
+    halfway = _snapshot(data)
+
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys)  # dry run: refuses, writes nothing
+    assert rc == 2 and "si è interrotta a metà" in err and _snapshot(data) == halfway
+
+    rc, out, _ = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 0 and "riportati come erano prima" in out and "AGGIUNTA" in out
+    assert not (data / mod.JOURNAL_FILE).exists() and len(_log_rows(data)) == 1
+    for name in ("ratings.csv", "ratings_provenance.csv", "labels.jsonl"):
+        new = (data / name).read_bytes()
+        assert new.startswith(before[name]) and new.count(b"\n") == before[name].count(b"\n") + 1, name
+
+
+def test_recovery_never_cuts_rows_it_did_not_write(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    _killed_after(monkeypatch, tmp_path, data, 0)
+    with (data / "ratings.csv").open("ab") as f:  # e.g. a git pull after the crash
+        f.write(b"other.example,High\r\n")
+    before = _snapshot(data)
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2 and "è stato modificato dopo l'interruzione" in err
+    assert _snapshot(data) == before
+
+
+def test_unreadable_journal_means_nothing_was_written(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    (data / mod.JOURNAL_FILE).write_text('[{"path": "/x', encoding="utf-8")
+    rc, out, _ = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 0 and "AGGIUNTA" in out and not (data / mod.JOURNAL_FILE).exists()
+
+
+def test_redirect_without_location_and_invalid_url_are_per_row_skips(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+
+    def handler(request):
+        if request.url.host == "a.example":
+            return httpx.Response(302)  # no Location header
+        raise httpx.InvalidURL("bad port")
+
+    cand = _candidates(tmp_path, _row("a.example"), _row("b.example"), _row("c.example"))
+    rc, out = _run(tmp_path, data, cand, handler=handler, capsys=capsys)
+    assert rc == 0
+    blocks = re.split(r"^riga ", out, flags=re.M)[1:]
+    assert len(blocks) == 3
+    assert "SALTATA" in blocks[0] and "reindirizzamento senza indirizzo" in blocks[0]
+    assert all("feed non scaricabile" in b for b in blocks[1:])
+
+
+def test_unexpected_error_on_one_row_does_not_stop_the_others(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    real = mod.check_fields
+
+    def boom(c, today):
+        if c.get("domain") == "a.example":
+            raise RuntimeError("boom")
+        return real(c, today)
+
+    monkeypatch.setattr(mod, "check_fields", boom)
+    _, out = _run(tmp_path, data, _candidates(tmp_path, _row("a.example"), _row("b.example")), capsys=capsys)
+    assert "errore inatteso" in out and "AGGIUNGIBILE" in out
+
+
+@pytest.mark.parametrize(
+    "domain,site",
+    [("known.example.", "https://known.example./"), ("WWW.KNOWN.EXAMPLE", "https://www.known.example")],
+)
+def test_trailing_dot_and_case_match_the_existing_host(tmp_path, capsys, domain, site):
+    data = _data_dir(tmp_path)
+    _, out = _run(tmp_path, data, _candidates(tmp_path, _row(domain, site_url=site)), capsys=capsys)
+    assert "GIÀ PRESENTE" in out
+
+
+def test_idn_and_punycode_are_the_same_host(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    cand = _candidates(
+        tmp_path,
+        _row("bücher.example", site_url="https://bücher.example", rss_url="https://bücher.example/feed/"),
+        _row("xn--bcher-kva.example", site_url="https://xn--bcher-kva.example", rss_url="https://x.example/f"),
+    )
+    _, out = _run(tmp_path, data, cand, apply=True, capsys=capsys)
+    blocks = re.split(r"^riga ", out, flags=re.M)[1:]
+    assert "AGGIUNTA" in blocks[0] and "GIÀ PRESENTE" in blocks[1]
+    assert (data / "ratings.csv").read_text().splitlines()[-1] == "xn--bcher-kva.example,Very Low"
+
+
+def test_subdomain_of_a_present_host_is_addable_with_a_note(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    _, out = _run(tmp_path, data, _candidates(tmp_path, _row("m.known.example")), capsys=capsys)
+    assert "AGGIUNGIBILE" in out and "dominio collegato (known.example)" in out
+
+
+def test_same_feed_over_http_and_https_is_a_duplicate(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    _, out = _run(tmp_path, data, _candidates(tmp_path, _row(rss_url="http://www.known.example/feed")), capsys=capsys)
+    assert "GIÀ PRESENTE" in out and "feed" in out
+
+
+def test_feed_link_on_mbfc_found_on_a_homepage_is_ignored(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    page = '<link rel="alternate" type="application/rss+xml" href="https://mediabiasfactcheck.com/feed/">'
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(200, text=page)
+
+    _, out = _run(tmp_path, data, _candidates(tmp_path, _row(rss_url="")), handler=handler, capsys=capsys)
+    assert "feed non trovato" in out
+    assert not any("mediabiasfactcheck" in u for u in calls)

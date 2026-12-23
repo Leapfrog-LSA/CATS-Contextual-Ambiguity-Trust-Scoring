@@ -5,39 +5,53 @@ the January 2027 recalibration* → *Data* → *Low tail*) grows the live low ta
 for the spring attempt with sources **chosen by rating alone, before any
 scoring**. This command is the tool for that step. It reads a CSV of candidate
 sources that the maintainer filled in by hand from MBFC pages they read
-themselves, and says for each row whether it can be added, is already present,
-or is skipped, and why.
+themselves, and gives each row one of four outcomes:
+
+* ``aggiungibile`` (``aggiunta`` with ``--apply``) — complete, valid, new, and
+  its feed can be fetched and parsed;
+* ``già presente`` — its normalised host is already in ``labels.jsonl``,
+  ``ratings.csv`` or ``ratings_provenance.csv``, its feed is already used by
+  a row of ``labels.jsonl``, or it repeats an earlier row of the same file;
+* ``saltata`` — its feed cannot be fetched, cannot be parsed, or was not given
+  and is not advertised on the homepage;
+* ``non valida`` — an input error to correct: incomplete row, malformed field,
+  rating other than Low / Very Low, a name already used by another source.
+
+``già presente`` and ``saltata`` exclude a source, following the protocol
+("skipped only if it is already present or its feed cannot be fetched");
+``non valida`` is not a selection decision, only a row to fix and re-run.
 
 What it does, and nothing else:
 
 * **Reads the rating as written.** Only MBFC Factual Reporting ``Low`` and
   ``Very Low`` are accepted, mapped by
   :func:`cats.calibration.label_from_ratings.map_label` (30 and 10). A missing
-  or other rating rejects the row; nothing is inferred, completed or corrected
-  (only the letter case is normalised to the spelling the data files use).
-* **Never contacts MBFC.** The MBFC terms of use are left to counsel
-  (``docs/calibration.md`` → *Left to counsel*; ``NOTICE.md``). The MBFC page
-  URL is only checked to be an MBFC address.
-* **Skips a candidate only** if it is already present, or if its feed cannot
-  be fetched or parsed — the two reasons the protocol allows — plus rows that
-  are incomplete or carry a rating outside Low/Very Low. Every skip is reported
-  with its reason and, with ``--apply``, logged.
+  or other rating makes the row invalid; nothing is inferred, completed or
+  corrected (only the letter case is normalised to the files' spelling).
+* **Never requests an MBFC address it is given or finds.** The MBFC terms of
+  use are left to counsel (``docs/calibration.md`` → *Left to counsel*;
+  ``NOTICE.md``). ``mbfc_url`` is only checked to be an MBFC address; a
+  ``domain``, ``site_url`` or ``rss_url`` on MBFC is refused, and a feed link
+  on MBFC found on a homepage is ignored. Redirect hops inside
+  :func:`cats.calibration.collect_rss.fetch_feed` are checked for public
+  addresses, not for the MBFC host.
 * **Computes no score, signal, silence value or publishing frequency** of a
   candidate, and does not sort candidates: rows are handled in file order. The
-  feed check fetches the feed with the collector's own guarded fetch
+  feed is fetched with the collector's own guarded fetch
   (:func:`cats.calibration.collect_rss.fetch_feed`, which refuses non-public
-  addresses at every redirect hop) and parses it with the collector's own
-  parser (:func:`cats.calibration.collect_rss.parse_feed`). Only the number of
-  items is reported, and it is not a criterion. No item date is read or shown.
+  addresses at every redirect hop) and parsed with the collector's own parser
+  (:func:`cats.calibration.collect_rss.parse_feed`). As in the collector, an
+  item counts only if it has a date and a text; no item date is shown, stored
+  or compared. Only the item count is reported, and it is not a criterion.
 * **Writes nothing without ``--apply``.** With it, rows are *appended* to
   ``ratings.csv``, ``ratings_provenance.csv`` and ``labels.jsonl`` (existing
   bytes are left as they are, each file keeps its own line ending), and one
   line per candidate is appended to ``low_tail_additions_log.csv`` with the
-  UTC date, domain, outcome and reason. Re-running on the same file adds no
-  duplicate: rows already added are reported as already present.
+  UTC date, domain, outcome and reason. The four appends are all-or-nothing:
+  on any error they are undone, and an interrupted run is undone by the next
+  ``--apply``. Re-running on the same file adds no duplicate.
 
-``data/disinfo_sources.csv`` is read only to recognise a duplicate; nothing is
-decided or computed from it.
+``data/disinfo_sources.csv`` is not read.
 
 Sources added after 2026-09-30 are not scored in the January run; the log's
 date column identifies them.
@@ -54,9 +68,10 @@ import argparse
 import csv
 import io
 import json
+import re
 import sys
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
@@ -72,8 +87,9 @@ DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 RATINGS_FILE = "ratings.csv"
 PROVENANCE_FILE = "ratings_provenance.csv"
 LABELS_FILE = "labels.jsonl"
-DISINFO_FILE = "disinfo_sources.csv"
 LOG_FILE = "low_tail_additions_log.csv"
+JOURNAL_FILE = ".add_low_tail_pending.json"  # exists only while --apply is writing
+TEMPLATE = "examples/low_tail_candidates_template.csv"
 
 #: Columns of the hand-filled candidates file. ``name``, ``rss_url`` and
 #: ``source_type`` may be left empty; the others are required.
@@ -100,56 +116,114 @@ ADDABLE = "aggiungibile"
 ADDED = "aggiunta"
 ALREADY_PRESENT = "già presente"
 SKIPPED = "saltata"
+INVALID = "non valida"
 
 _FEED_TYPES = ("application/rss+xml", "application/atom+xml", "application/rdf+xml")
+_HOSTNAME_RE = re.compile(
+    r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+)
+_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 Fetch = Callable[[str], str]
+
+
+class InputError(Exception):
+    """A problem with the input files, explained in Italian for the maintainer."""
+
+
+# ── Hosts and feeds ─────────────────────────────────────────────────────────
+def host_key(value: str) -> str:
+    """Normalised host for matching: ``normalize_host``, no trailing dot, IDNA (punycode) form."""
+    try:
+        host = normalize_host(value).rstrip(".")
+    except ValueError:  # e.g. an unbalanced "[" in a URL
+        return ""
+    if not host:
+        return ""
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
+
+
+def _feed_key(url: str) -> str:
+    """Feed URL for matching: no scheme, host as in :func:`host_key`, no trailing slash, lowercase."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parts = urlsplit(raw if "//" in raw else "//" + raw)
+    except ValueError:
+        return raw.lower()
+    path = parts.path.rstrip("/")
+    query = f"?{parts.query}" if parts.query else ""
+    return f"{host_key(raw)}{path}{query}".lower()
+
+
+def _is_mbfc(host: str) -> bool:
+    return host == MBFC_HOST or host.endswith("." + MBFC_HOST)
+
+
+def _is_http_url(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+        return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        return False
 
 
 # ── Existing registry ───────────────────────────────────────────────────────
 @dataclass
 class Registry:
-    """What is already in the data files, for duplicate checks only."""
+    """What is already in the three data files, for duplicate checks only."""
 
     rating_hosts: Set[str] = field(default_factory=set)
     provenance_hosts: Set[str] = field(default_factory=set)
     label_hosts: Set[str] = field(default_factory=set)
     label_ids: Set[str] = field(default_factory=set)
     label_feeds: Set[str] = field(default_factory=set)
-    disinfo_hosts: Set[str] = field(default_factory=set)
     # Rows accepted earlier in the same candidates file: key -> line number.
     pending_hosts: Dict[str, int] = field(default_factory=dict)
     pending_ids: Dict[str, int] = field(default_factory=dict)
     pending_feeds: Dict[str, int] = field(default_factory=dict)
 
+    def all_hosts(self) -> Set[str]:
+        return self.rating_hosts | self.provenance_hosts | self.label_hosts | set(self.pending_hosts)
 
-def _read_csv_rows(path: Path) -> List[Dict[str, str]]:
-    if not path.exists():
-        return []
+
+def _registry_csv_hosts(path: Path) -> Set[str]:
     with path.open(encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f))
-
-
-def _feed_key(url: str) -> str:
-    return (url or "").strip().rstrip("/").lower()
+        reader = csv.DictReader(f)
+        if "domain" not in (reader.fieldnames or []):
+            raise InputError(
+                f"{path} non ha la colonna 'domain' nella prima riga: il file è stato modificato o salvato con "
+                "un separatore diverso dalla virgola. Ripristinalo (git checkout) prima di continuare."
+            )
+        return {host_key(r.get("domain") or "") for r in reader} - {""}
 
 
 def load_registry(data_dir: Path) -> Registry:
     reg = Registry()
-    reg.rating_hosts = {normalize_host(r.get("domain", "")) for r in _read_csv_rows(data_dir / RATINGS_FILE)}
-    reg.provenance_hosts = {normalize_host(r.get("domain", "")) for r in _read_csv_rows(data_dir / PROVENANCE_FILE)}
-    reg.disinfo_hosts = {normalize_host(r.get("domain", "")) for r in _read_csv_rows(data_dir / DISINFO_FILE)}
+    reg.rating_hosts = _registry_csv_hosts(data_dir / RATINGS_FILE)
+    reg.provenance_hosts = _registry_csv_hosts(data_dir / PROVENANCE_FILE)
     labels = data_dir / LABELS_FILE
-    if labels.exists():
-        for line in labels.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
+    for n, line in enumerate(labels.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
             rec = json.loads(line)
-            reg.label_hosts.add(normalize_host(str(rec.get("url") or "")))
-            reg.label_ids.add(str(rec.get("source_id") or "").strip().lower())
-            if rec.get("rss"):
-                reg.label_feeds.add(_feed_key(str(rec["rss"])))
-    for s in (reg.rating_hosts, reg.provenance_hosts, reg.disinfo_hosts, reg.label_hosts, reg.label_ids):
+            if not isinstance(rec, dict):
+                raise ValueError("not an object")
+        except ValueError:
+            raise InputError(
+                f"{labels}, riga {n}: non è una riga JSON valida. Ripristina il file (git checkout) e rilancia."
+            ) from None
+        reg.label_hosts.add(host_key(str(rec.get("url") or "")))
+        reg.label_ids.add(str(rec.get("source_id") or "").strip().lower())
+        if rec.get("rss"):
+            reg.label_feeds.add(_feed_key(str(rec["rss"])))
+    for s in (reg.label_hosts, reg.label_ids, reg.label_feeds):
         s.discard("")
     return reg
 
@@ -167,25 +241,34 @@ class Candidate:
 def read_candidates(path: Path) -> List[Candidate]:
     """Read the hand-filled CSV. Accepts ``,`` or ``;`` (Excel, Italian locale) and a UTF-8 BOM.
 
-    Raises ``ValueError`` if a required column is missing. Fully blank rows are ignored.
+    Raises :class:`InputError` (Italian message) for a file that is not UTF-8,
+    is empty, or lacks a required column. Fully blank rows are ignored.
     """
-    text = path.read_text(encoding="utf-8-sig")
-    first = text.splitlines()[0] if text.strip() else ""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        raise InputError(
+            f"il file {path} non è in UTF-8. In Excel scegli 'Salva con nome' e il formato 'CSV UTF-8 "
+            "(delimitato da virgole)', poi rilancia."
+        ) from None
+    if not text.strip():
+        raise InputError(f"il file {path} è vuoto. Parti dal modello {TEMPLATE}.")
+    first = text.splitlines()[0]
     delimiter = ";" if first.count(";") > first.count(",") else ","
     reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter)
     header = [(h or "").strip().lower() for h in (reader.fieldnames or [])]
     missing = [c for c in REQUIRED_COLUMNS if c not in header]
     if missing:
-        raise ValueError(
-            f"the candidates file has no column(s) {', '.join(missing)}; " f"expected: {', '.join(CANDIDATE_COLUMNS)}"
+        raise InputError(
+            f"nella prima riga di {path} mancano le colonne: {', '.join(missing)}. La prima riga deve essere "
+            f"(separata da virgole o punti e virgola): {','.join(CANDIDATE_COLUMNS)}. Parti dal modello {TEMPLATE}."
         )
     reader.fieldnames = header
     out: List[Candidate] = []
     for row in reader:
         clean = {k: (v or "").strip() for k, v in row.items() if k}
-        if not any(clean.values()):
-            continue
-        out.append(Candidate(line=reader.line_num, raw=clean))
+        if any(clean.values()):
+            out.append(Candidate(line=reader.line_num, raw=clean))
     return out
 
 
@@ -203,19 +286,25 @@ class Verdict:
     provenance_row: Optional[Tuple[str, str, str, str]] = None
 
 
-def _is_http_url(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
-
-
 def check_fields(c: Candidate, today: date) -> Tuple[List[str], Optional[float]]:
     """Return (problems, label). An empty list means the row is complete and valid."""
     problems: List[str] = []
     label: Optional[float] = None
 
-    domain = normalize_host(c.get("domain"))
-    if not domain:
+    for column, value in c.raw.items():
+        if _CONTROL_RE.search(value):
+            problems.append(f"la colonna {column} contiene un a capo o un carattere di controllo")
+    if problems:
+        return problems, None
+
+    raw_domain = c.get("domain")
+    domain = host_key(raw_domain)
+    if not raw_domain:
         problems.append("riga incompleta: manca il dominio (domain)")
+    elif not _HOSTNAME_RE.fullmatch(domain):
+        problems.append(f"il dominio non è un nome di sito valido: '{raw_domain}'")
+    elif _is_mbfc(domain):
+        problems.append("il dominio è quello di MBFC, non della fonte")
 
     raw_rating = c.get("mbfc_rating")
     if not raw_rating:
@@ -230,32 +319,39 @@ def check_fields(c: Candidate, today: date) -> Tuple[List[str], Optional[float]]
     mbfc_url = c.get("mbfc_url")
     if not mbfc_url:
         problems.append("riga incompleta: manca l'indirizzo della pagina MBFC (mbfc_url)")
-    elif not _is_http_url(mbfc_url) or normalize_host(mbfc_url) != MBFC_HOST:
+    elif not _is_http_url(mbfc_url) or host_key(mbfc_url) != MBFC_HOST:
         problems.append(f"mbfc_url non è una pagina di {MBFC_HOST}: '{mbfc_url}'")
 
     retrieved = c.get("retrieved")
     if not retrieved:
         problems.append("riga incompleta: manca la data di lettura della pagina MBFC (retrieved)")
     else:
-        try:
-            when = date.fromisoformat(retrieved)
-        except ValueError:
+        when: Optional[date] = None
+        if _ISO_DATE_RE.fullmatch(retrieved):
+            try:
+                when = date.fromisoformat(retrieved)
+            except ValueError:
+                when = None
+        if when is None:
             problems.append(f"data di lettura non valida: '{retrieved}' (scrivere AAAA-MM-GG)")
-        else:
-            if when > today:
-                problems.append(f"data di lettura nel futuro: '{retrieved}'")
+        elif when > today + timedelta(days=1):  # one day of slack: "today" is the UTC date
+            problems.append(f"data di lettura nel futuro: '{retrieved}'")
 
     site_url = c.get("site_url")
     if not site_url:
         problems.append("riga incompleta: manca l'indirizzo del sito (site_url)")
     elif not _is_http_url(site_url):
         problems.append(f"site_url non è un indirizzo http(s): '{site_url}'")
-    elif domain and normalize_host(site_url) != domain:
-        problems.append(f"site_url ('{normalize_host(site_url)}') e domain ('{domain}') non coincidono")
+    elif _is_mbfc(host_key(site_url)):
+        problems.append("site_url è un indirizzo di MBFC, non della fonte")
+    elif domain and host_key(site_url) != domain:
+        problems.append(f"site_url ('{host_key(site_url)}') e domain ('{domain}') non coincidono")
 
     rss_url = c.get("rss_url")
     if rss_url and not _is_http_url(rss_url):
         problems.append(f"rss_url non è un indirizzo http(s): '{rss_url}'")
+    elif rss_url and _is_mbfc(host_key(rss_url)):
+        problems.append("rss_url è un indirizzo di MBFC, non della fonte")
 
     source_type = c.get("source_type").lower()
     if source_type and source_type not in SOURCE_TYPES:
@@ -265,33 +361,41 @@ def check_fields(c: Candidate, today: date) -> Tuple[List[str], Optional[float]]
 
 
 def _source_id(c: Candidate) -> str:
-    return c.get("name") or normalize_host(c.get("domain"))
+    return c.get("name") or host_key(c.get("domain"))
 
 
-def find_duplicate(c: Candidate, reg: Registry, rss_url: str = "") -> Optional[str]:
-    """Return why ``c`` is already present, or ``None``."""
-    host = normalize_host(c.get("domain"))
+def find_duplicate(c: Candidate, reg: Registry, rss_url: str = "") -> Optional[Tuple[str, str]]:
+    """Return (outcome, reason) if ``c`` is already present or its name is taken, else ``None``."""
+    host = host_key(c.get("domain"))
     sid = _source_id(c).lower()
     feed = _feed_key(rss_url) if rss_url else ""
-    for key, seen in ((host, reg.pending_hosts), (sid, reg.pending_ids), (feed, reg.pending_feeds)):
-        if key and key in seen:
-            return f"ripete la riga {seen[key]} di questo file"
-    places = []
-    if host in reg.label_hosts:
-        places.append(LABELS_FILE)
-    if host in reg.rating_hosts:
-        places.append(RATINGS_FILE)
-    if host in reg.provenance_hosts:
-        places.append(PROVENANCE_FILE)
-    if host in reg.disinfo_hosts:
-        places.append(f"{DISINFO_FILE} (registro di disinformazione)")
+    if host in reg.pending_hosts:
+        return ALREADY_PRESENT, f"ripete la riga {reg.pending_hosts[host]} di questo file"
+    places = [
+        name
+        for name, hosts in (
+            (LABELS_FILE, reg.label_hosts),
+            (RATINGS_FILE, reg.rating_hosts),
+            (PROVENANCE_FILE, reg.provenance_hosts),
+        )
+        if host in hosts
+    ]
     if places:
-        return f"il dominio {host} è già in {', '.join(places)}"
-    if sid in reg.label_ids:
-        return f"il nome '{_source_id(c)}' è già usato in {LABELS_FILE}"
+        return ALREADY_PRESENT, f"il dominio {host} è già in {', '.join(places)}"
+    if feed and feed in reg.pending_feeds:
+        return ALREADY_PRESENT, f"il feed {rss_url} è già quello della riga {reg.pending_feeds[feed]} di questo file"
     if feed and feed in reg.label_feeds:
-        return f"il feed {rss_url} è già usato da un'altra fonte in {LABELS_FILE}"
+        return ALREADY_PRESENT, f"il feed {rss_url} è già usato da un'altra fonte in {LABELS_FILE}"
+    if sid in reg.pending_ids:
+        return INVALID, f"nome già usato alla riga {reg.pending_ids[sid]} di questo file: scegline un altro (name)"
+    if sid in reg.label_ids:
+        return INVALID, f"nome già usato da un'altra fonte in {LABELS_FILE}: scegline un altro (name)"
     return None
+
+
+def related_hosts(host: str, reg: Registry) -> List[str]:
+    """Hosts already present that are a parent domain or a subdomain of ``host`` (a note, never a skip)."""
+    return sorted(h for h in reg.all_hosts() if h != host and (host.endswith("." + h) or h.endswith("." + host)))
 
 
 class _FeedLinkFinder(HTMLParser):
@@ -310,25 +414,7 @@ class _FeedLinkFinder(HTMLParser):
             self.hrefs.append(a["href"].strip())
 
 
-def discover_feed(site_url: str, fetch: Fetch) -> Tuple[Optional[str], str]:
-    """Find a feed advertised on the homepage. Returns (feed_url or None, detail)."""
-    try:
-        html = fetch(site_url)
-    except ValueError as exc:
-        return None, _fetch_problem(exc, "homepage")
-    finder = _FeedLinkFinder()
-    try:
-        finder.feed(html)
-    except Exception:  # a broken page just means "no feed found"
-        pass
-    for href in finder.hrefs:
-        url = urljoin(site_url, href)
-        if _is_http_url(url):
-            return url, ""
-    return None, "la homepage non indica nessun feed"
-
-
-def _fetch_problem(exc: ValueError, what: str = "feed") -> str:
+def _fetch_problem(exc: Exception, what: str = "feed") -> str:
     if isinstance(exc, UnsafeURLError):
         return f"{what} rifiutato: indirizzo non pubblico o non http(s)"
     cause = exc.__cause__
@@ -338,90 +424,141 @@ def _fetch_problem(exc: ValueError, what: str = "feed") -> str:
         return f"{what}: tempo scaduto"
     if isinstance(cause, httpx.HTTPError):
         return f"{what}: connessione non riuscita ({type(cause).__name__})"
-    return f"{what}: {exc}"
+    if isinstance(exc, KeyError):
+        return f"{what}: risposta di reindirizzamento senza indirizzo di destinazione"
+    if isinstance(exc, ValueError) and str(exc).startswith("feed exceeds"):
+        return f"{what}: risposta troppo grande"
+    if isinstance(exc, ValueError) and "redirects" in str(exc):
+        return f"{what}: troppi reindirizzamenti"
+    return f"{what}: errore ({type(exc).__name__})"
+
+
+def discover_feed(site_url: str, fetch: Fetch) -> Tuple[Optional[str], str]:
+    """Find a feed advertised on the homepage. Returns (feed_url or None, why not).
+
+    The "why not" starts with ``feed non trovato`` when the homepage was read
+    but lists no usable feed, and with ``feed non scaricabile`` when the
+    homepage itself could not be fetched.
+    """
+    try:
+        html = fetch(site_url)
+    except Exception as exc:  # any fetch failure is a per-row outcome, never a crash
+        return None, f"feed non scaricabile (rss_url vuoto e {_fetch_problem(exc, 'homepage')})"
+    finder = _FeedLinkFinder()
+    try:
+        finder.feed(html)
+    except Exception:  # a broken page just means "no feed found"
+        pass
+    for href in finder.hrefs:
+        url = urljoin(site_url, href)
+        if _is_http_url(url) and not _is_mbfc(host_key(url)):
+            return url, ""
+    return None, (
+        "feed non trovato (rss_url vuoto e la homepage non ne indica uno): "
+        "scrivi tu l'indirizzo del feed in rss_url e rilancia"
+    )
+
+
+def _parse_problem(exc: ValueError) -> str:
+    msg = str(exc)
+    if "DTD" in msg:
+        return "il documento contiene una DTD, che il raccoglitore rifiuta"
+    if msg.startswith("not well-formed XML"):
+        return "non è XML valido: probabilmente è una pagina web, non un feed"
+    if msg.startswith("no <item>/<entry>"):
+        return "non contiene nessun articolo (<item> o <entry>)"
+    return "non è un feed RSS/Atom valido"
 
 
 def check_feed(rss_url: str, fetch: Fetch) -> Tuple[Optional[int], Optional[str]]:
     """Fetch and parse one feed. Returns (item count, None) or (None, skip reason).
 
-    Only the number of usable items is returned: no item date is read here.
+    As in the collector, an item counts only if it has a date and a text; only
+    the count is returned, no item date is shown, stored or compared.
     """
     try:
         body = fetch(rss_url)
-    except ValueError as exc:
+    except Exception as exc:  # any fetch failure is a per-row outcome, never a crash
         return None, f"feed non scaricabile ({_fetch_problem(exc)})"
     try:
         messages = parse_feed(body)
     except ValueError as exc:
-        return None, f"feed non interpretabile ({exc})"
+        return None, f"feed non interpretabile ({_parse_problem(exc)})"
     if not messages:
         return None, "feed non interpretabile (nessun articolo con data e testo)"
     return len(messages), None
+
+
+def _evaluate_one(c: Candidate, reg: Registry, fetch: Fetch, today: date) -> Verdict:
+    domain = host_key(c.get("domain")) or c.get("domain")
+    problems, label = check_fields(c, today)
+    if problems:
+        return Verdict(c.line, domain, INVALID, "; ".join(problems))
+    assert label is not None
+    dup = find_duplicate(c, reg, c.get("rss_url"))
+    if dup:
+        return Verdict(c.line, domain, dup[0], dup[1])
+
+    rss_url = c.get("rss_url")
+    notes: List[str] = []
+    if not rss_url:
+        found, why_not = discover_feed(c.get("site_url"), fetch)
+        if not found:
+            return Verdict(c.line, domain, SKIPPED, why_not)
+        rss_url = found
+        notes.append(f"feed trovato nella homepage: {rss_url}")
+        dup = find_duplicate(c, reg, rss_url)
+        if dup:
+            return Verdict(c.line, domain, dup[0], dup[1])
+
+    items, problem = check_feed(rss_url, fetch)
+    if problem:
+        return Verdict(c.line, domain, SKIPPED, problem)
+
+    related = related_hosts(domain, reg)
+    if related:
+        notes.append(
+            f"nota: già presente un dominio collegato ({', '.join(related)}): controlla che non sia la stessa fonte"
+        )
+    rating = ALLOWED_LABELS[label]
+    record = {
+        "source_id": _source_id(c),
+        "source_type": c.get("source_type").lower() or DEFAULT_SOURCE_TYPE,
+        "label": label,
+        "url": c.get("site_url"),
+        "rss": rss_url,
+    }
+    return Verdict(
+        c.line,
+        domain,
+        ADDABLE,
+        "; ".join(notes),
+        items=items,
+        rating=rating,
+        label=label,
+        labels_record=record,
+        provenance_row=(domain, rating, c.get("mbfc_url"), c.get("retrieved")),
+    )
 
 
 def evaluate(candidates: Iterable[Candidate], reg: Registry, fetch: Fetch, today: date) -> List[Verdict]:
     """Decide each candidate, in file order. Accepted rows are remembered, so a later repeat is a duplicate."""
     verdicts: List[Verdict] = []
     for c in candidates:
-        domain = normalize_host(c.get("domain")) or c.get("domain")
-        problems, label = check_fields(c, today)
-        if problems:
-            verdicts.append(Verdict(c.line, domain, SKIPPED, "; ".join(problems)))
-            continue
-        assert label is not None
-        dup = find_duplicate(c, reg, c.get("rss_url"))
-        if dup:
-            verdicts.append(Verdict(c.line, domain, ALREADY_PRESENT, dup))
-            continue
-
-        rss_url = c.get("rss_url")
-        note = ""
-        if not rss_url:
-            found, detail = discover_feed(c.get("site_url"), fetch)
-            if not found:
-                verdicts.append(Verdict(c.line, domain, SKIPPED, f"feed non scaricabile (rss_url vuoto e {detail})"))
-                continue
-            rss_url = found
-            note = f"feed trovato nella homepage: {rss_url}"
-            dup = find_duplicate(c, reg, rss_url)
-            if dup:
-                verdicts.append(Verdict(c.line, domain, ALREADY_PRESENT, dup))
-                continue
-
-        items, problem = check_feed(rss_url, fetch)
-        if problem:
-            verdicts.append(Verdict(c.line, domain, SKIPPED, problem))
-            continue
-
-        rating = ALLOWED_LABELS[label]
-        record = {
-            "source_id": _source_id(c),
-            "source_type": c.get("source_type").lower() or DEFAULT_SOURCE_TYPE,
-            "label": label,
-            "url": c.get("site_url"),
-            "rss": rss_url,
-        }
-        verdicts.append(
-            Verdict(
-                c.line,
-                domain,
-                ADDABLE,
-                note,
-                items=items,
-                rating=rating,
-                label=label,
-                labels_record=record,
-                provenance_row=(domain, rating, c.get("mbfc_url"), c.get("retrieved")),
-            )
-        )
-        # Later rows of the same file see this one as present.
-        reg.pending_hosts[domain] = c.line
-        reg.pending_ids[_source_id(c).lower()] = c.line
-        reg.pending_feeds[_feed_key(rss_url)] = c.line
+        try:
+            v = _evaluate_one(c, reg, fetch, today)
+        except Exception as exc:  # one odd row must not stop the others
+            v = Verdict(c.line, c.get("domain"), INVALID, f"errore inatteso su questa riga ({type(exc).__name__})")
+        verdicts.append(v)
+        if v.outcome == ADDABLE:
+            assert v.labels_record is not None
+            reg.pending_hosts[v.domain] = c.line
+            reg.pending_ids[v.labels_record["source_id"].lower()] = c.line
+            reg.pending_feeds[_feed_key(v.labels_record["rss"])] = c.line
     return verdicts
 
 
-# ── Append-only writing ─────────────────────────────────────────────────────
+# ── Append-only, all-or-nothing writing ─────────────────────────────────────
 def _line_ending(path: Path, default: str = "\n") -> str:
     if not path.exists():
         return default
@@ -432,27 +569,29 @@ def _line_ending(path: Path, default: str = "\n") -> str:
     return "\r\n" if first > 0 and data[first - 1 : first] == b"\r" else "\n"
 
 
-def _append_lines(path: Path, lines: List[str], header: Optional[str] = None) -> None:
-    """Append ``lines`` to ``path`` without rewriting it.
+def _payload(path: Path, lines: List[str], header: Optional[str] = None) -> str:
+    """The exact text to append to ``path`` for ``lines``.
 
     The file keeps its own line ending. If its last line has no line ending,
     one is added first so the new rows start on a line of their own; the
     existing rows are not otherwise touched.
     """
     if not lines:
-        return
+        return ""
     eol = _line_ending(path)
-    exists = path.exists() and path.stat().st_size > 0
-    with path.open("ab") as f:
-        if not exists and header is not None:
-            f.write((header + eol).encode("utf-8"))
-        elif exists:
-            with path.open("rb") as r:
-                r.seek(-1, 2)
-                if r.read(1) != b"\n":
-                    f.write(eol.encode("utf-8"))
-        for line in lines:
-            f.write((line + eol).encode("utf-8"))
+    data = path.read_bytes() if path.exists() else b""
+    lead = ""
+    if not data and header is not None:
+        lead = header + eol
+    elif data and not data.endswith(b"\n"):
+        lead = eol
+    return lead + "".join(line + eol for line in lines)
+
+
+def _append(path: Path, text: str) -> None:
+    if text:
+        with path.open("ab") as f:
+            f.write(text.encode("utf-8"))
 
 
 def _csv_line(values: Iterable[str]) -> str:
@@ -461,8 +600,69 @@ def _csv_line(values: Iterable[str]) -> str:
     return buf.getvalue()
 
 
+@dataclass
+class _Write:
+    """One planned append: enough to undo it and to recognise it after a crash."""
+
+    path: Path
+    size: Optional[int]  # size before the append; None if the file did not exist
+    text: str
+
+    def undo(self) -> None:
+        """Remove what was appended. Raises ``InputError`` if the end of the file is not ours."""
+        if not self.path.exists():
+            if self.size is None:
+                return
+            raise InputError(f"{self.path} non c'è più")
+        data = self.path.read_bytes()
+        size = self.size or 0
+        if len(data) < size or not self.text.encode("utf-8").startswith(data[size:]):
+            raise InputError(f"{self.path} è stato modificato dopo l'interruzione")
+        if self.size is None:
+            self.path.unlink()
+        elif len(data) > size:
+            with self.path.open("r+b") as f:
+                f.truncate(size)
+
+
+def recover_interrupted(data_dir: Path, restore: bool) -> Optional[str]:
+    """Handle a journal left by an interrupted ``--apply``. Returns a message, or ``None`` if there was none.
+
+    Only bytes the interrupted run was appending are removed: if a file was
+    edited since (for example by a ``git pull``), nothing is cut.
+    """
+    journal = data_dir / JOURNAL_FILE
+    if not journal.exists():
+        return None
+    if not restore:
+        raise InputError(
+            "un'applicazione precedente si è interrotta a metà. Rilancia con --apply: il comando riporta i file "
+            "come erano prima e poi ripete l'aggiunta."
+        )
+    try:
+        writes = [_Write(Path(w["path"]), w["size"], w["text"]) for w in json.loads(journal.read_text("utf-8"))]
+    except (ValueError, KeyError, TypeError):
+        writes = []  # killed while writing the journal itself: no data file had been touched yet
+    try:
+        for w in writes:
+            w.undo()
+    except InputError as exc:
+        raise InputError(
+            f"un'applicazione precedente si è interrotta e non posso annullarla da solo: {exc}. "
+            f"Controlla i file con 'git diff data/', sistemali, cancella {journal} e rilancia."
+        ) from None
+    journal.unlink()
+    return "Un'applicazione precedente si era interrotta: i file sono stati riportati come erano prima."
+
+
 def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date) -> int:
-    """Append accepted rows to the three data files and every verdict to the log. Returns rows added."""
+    """Append accepted rows to the three data files and every verdict to the log, all or nothing.
+
+    Returns the number of rows added. On any error, also Ctrl-C, every file
+    is cut back to its size before the call and the error is re-raised. A
+    journal of the planned appends is kept while writing, so that a run killed outright
+    is undone by the next ``--apply`` (:func:`recover_interrupted`).
+    """
     ratings: List[str] = []
     provenance: List[str] = []
     labels: List[str] = []
@@ -475,12 +675,34 @@ def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date) 
             provenance.append(_csv_line(v.provenance_row))
             labels.append(json.dumps(v.labels_record, ensure_ascii=False))
             reason = "; ".join(p for p in (f"rating {v.rating}", f"feed {v.labels_record['rss']}", v.reason) if p)
+        log_lines.append(_csv_line((today.isoformat(), v.domain, ADDED if v.outcome == ADDABLE else v.outcome, reason)))
+
+    planned = (
+        (data_dir / RATINGS_FILE, ratings, None),
+        (data_dir / PROVENANCE_FILE, provenance, None),
+        (data_dir / LABELS_FILE, labels, None),
+        (log_path, log_lines, ",".join(LOG_COLUMNS)),
+    )
+    writes = [
+        _Write(path.resolve(), path.stat().st_size if path.exists() else None, _payload(path, lines, header))
+        for path, lines, header in planned
+    ]
+    journal = data_dir / JOURNAL_FILE
+    try:
+        journal.write_text(
+            json.dumps([{"path": str(w.path), "size": w.size, "text": w.text} for w in writes]), encoding="utf-8"
+        )
+        for w in writes:
+            _append(w.path, w.text)
+    except BaseException:
+        for w in writes:
+            w.undo()  # if this fails too, the journal stays and the next --apply retries
+        journal.unlink(missing_ok=True)
+        raise
+    journal.unlink()
+    for v in verdicts:
+        if v.outcome == ADDABLE:
             v.outcome = ADDED
-        log_lines.append(_csv_line((today.isoformat(), v.domain, v.outcome, reason)))
-    _append_lines(data_dir / RATINGS_FILE, ratings)
-    _append_lines(data_dir / PROVENANCE_FILE, provenance)
-    _append_lines(data_dir / LABELS_FILE, labels)
-    _append_lines(log_path, log_lines, header=",".join(LOG_COLUMNS))
     return len(labels)
 
 
@@ -500,10 +722,12 @@ def render(verdicts: List[Verdict], applied: bool) -> str:
     for v in verdicts:
         counts[v.outcome] = counts.get(v.outcome, 0) + 1
     first = ADDED if applied else ADDABLE
-    summary = ", ".join(f"{k}: {counts.get(k, 0)}" for k in (first, ALREADY_PRESENT, SKIPPED))
+    summary = ", ".join(f"{k}: {counts.get(k, 0)}" for k in (first, ALREADY_PRESENT, SKIPPED, INVALID))
     lines.append("")
     lines.append(f"Righe esaminate: {len(verdicts)} — {summary}.")
     lines.append("Il numero di articoli del feed è solo informativo: non decide nulla.")
+    if counts.get(INVALID):
+        lines.append("Le righe NON VALIDE vanno corrette nel file; poi rilancia.")
     return "\n".join(lines)
 
 
@@ -513,6 +737,11 @@ def _default_fetch(timeout: float, user_agent: str) -> Fetch:
             return fetch_feed(url, client, max_bytes=DEFAULT_MAX_BYTES)
 
     return fetch
+
+
+def _error(message: str) -> int:
+    print(f"ERRORE: {message}", file=sys.stderr)
+    return 2
 
 
 def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today: Optional[date] = None) -> int:
@@ -533,18 +762,25 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
     parser.add_argument("--user-agent", default=DEFAULT_USER_AGENT)
     args = parser.parse_args(argv)
 
-    if not args.candidates.exists():
-        parser.error(f"file not found: {args.candidates}")
+    if not args.candidates.is_file():
+        return _error(f"non trovo il file delle candidate {args.candidates}. Parti dal modello {TEMPLATE}.")
     for name in (RATINGS_FILE, PROVENANCE_FILE, LABELS_FILE):
-        if not (args.data_dir / name).exists():
-            parser.error(f"file not found: {args.data_dir / name}")
+        if not (args.data_dir / name).is_file():
+            return _error(f"non trovo {args.data_dir / name}: lancia il comando dalla cartella del repository.")
     try:
+        recovered = recover_interrupted(args.data_dir, restore=args.apply)
         candidates = read_candidates(args.candidates)
-    except ValueError as exc:
-        parser.error(str(exc))
+        reg = load_registry(args.data_dir)
+    except InputError as exc:
+        return _error(str(exc))
+    except UnicodeDecodeError:
+        return _error(f"un file in {args.data_dir} non è in UTF-8. Ripristinalo (git checkout) prima di continuare.")
+    except OSError as exc:
+        return _error(f"non riesco a leggere un file ({exc}). Se è aperto in Excel, chiudilo e rilancia.")
+    if recovered:
+        print(recovered + "\n")
 
     today = today or datetime.now(timezone.utc).date()
-    reg = load_registry(args.data_dir)
     verdicts = evaluate(candidates, reg, fetch or _default_fetch(args.timeout, args.user_agent), today)
 
     if not args.apply:
@@ -553,7 +789,18 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
         return 0
 
     log_path = args.log or (args.data_dir / LOG_FILE)
-    n = apply(verdicts, args.data_dir, log_path, today)
+    try:
+        n = apply(verdicts, args.data_dir, log_path, today)
+    except Exception as exc:
+        if (args.data_dir / JOURNAL_FILE).exists():
+            return _error(
+                f"scrittura non riuscita ({type(exc).__name__}: {exc}) e i file non sono ancora stati ripristinati. "
+                "Chiudi i programmi che li tengono aperti e rilancia con --apply: il comando li riporta come erano."
+            )
+        return _error(
+            f"scrittura non riuscita ({type(exc).__name__}: {exc}). Nessun file è stato cambiato. "
+            "Controlla che i file non siano aperti in Excel o in un altro programma, poi rilancia."
+        )
     print(render(verdicts, applied=True))
     print(f"\nAPPLICATO: {n} fonte/i aggiunta/e in {RATINGS_FILE}, {PROVENANCE_FILE} e {LABELS_FILE}.")
     print(f"Registro aggiornato: {log_path} (data {today.isoformat()}, una riga per candidata).")
