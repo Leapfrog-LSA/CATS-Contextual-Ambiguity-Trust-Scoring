@@ -518,10 +518,13 @@ January 2027 recalibration are fixed in the protocol below.
   nothing else.
 - **How the candidate is produced:** `python -m cats.calibration` on the
   training build, with `--metric spearman --generations 80 --pop-size 60
-  --seed 7`. These are the settings of the shipped table
-  (`docs/calibration_findings_2026-07-28.md`), so the candidate differs from
-  production by its training data alone. Without `--seed` the run is not
-  reproducible, so it must be passed.
+  --seed 7`. The shipped table was produced with `--metric spearman --seed 7`
+  and no other flag (`docs/silence_retune_2026-08.md`); its file records 80
+  generations. The population size of that run is not recorded; 60 is the
+  tool's default today and is passed explicitly here. The candidate is
+  therefore meant to differ from production by its training data alone, as far
+  as the record shows. Without `--seed` the run is not reproducible, so it
+  must be passed.
 - **One candidate, frozen first.** The candidate's sha256 is written into the
   run record before the holdout files are downloaded. No second candidate is
   scored on the January holdout.
@@ -532,8 +535,13 @@ January 2027 recalibration are fixed in the protocol below.
 
 - **Sources.** Only sources whose `source_id` is in
   `data/snapshots/labelled_sources_2026-09-30.jsonl` (103 ids, sha256
-  `6890aadb…51f30f`) are scored. They are the same sources used for training:
-  "future" means a later period, not sources never seen. No tool filters by
+  `6890aadb…51f30f`) are scored. Almost all of them are also training
+  sources: "future" means a later period, not sources never seen. Built as
+  stated below, the training set has 101 sources: 95 from this list and 6
+  that are in earlier snapshots only (labels 50 to 85). Eight listed sources
+  have no training row: seven label-10 feeds with no message since 1 June and
+  one source with 2 messages. The training side is not filtered by this list.
+  No tool filters by
   source, so after each merge the records whose `source_id` is not in that
   file are removed with a few lines of Python kept in the run record, and the
   removed ids are listed. This applies to the holdout and to the context run.
@@ -542,24 +550,33 @@ January 2027 recalibration are fixed in the protocol below.
   `merge_snapshots --not-before 2026-06-01 --not-after 2026-09-30`.
 - **Holdout side: new messages only.** Messages dated 2026-10-01 to
   2027-01-10, one row per source. **[maintainer, 23 Dec]** The files of the
-  private `cats-snapshots` repository are fetched once, at the head of its
-  default branch at the moment of the fetch, into a directory of their own
-  (`fetch_snapshots --ref <commit> --dest <separate directory>`); the commit
-  is recorded. Every snapshot file at that commit is an input, including files
+  private `cats-snapshots` repository are fetched once into a directory of
+  their own. The head of the default branch is first resolved to a full commit
+  SHA and written down; the fetch then uses that SHA
+  (`fetch_snapshots --ref <full SHA> --dest <separate directory>`, with
+  `CATS_SNAPSHOTS_TOKEN` exported), never the branch name. Every snapshot
+  file at that commit is an input, including files
   dated after 2027-01-10, and they are merged with
   `merge_snapshots --not-before 2026-10-01 --not-after 2027-01-10`. The date
   filter does the selection. The file names in range, and the days with no
   file, are recorded before any score is read.
 - **Split:** each merged file goes through
-  `split --axis message --cutoff 2026-10-01T00:00:00Z --min-messages 3`. On a
-  one-sided file the tool warns that the other side is empty; that is
-  expected. `--axis source` is not used.
+  `split --axis message --cutoff 2026-10-01T00:00:00Z --min-messages 3
+  --train-out <file> --holdout-out <file>`, with four distinct file names:
+  without them the tool writes `train.jsonl` and `holdout.jsonl` in the
+  current directory, and the second run would overwrite the first run's
+  training file with an empty one. On a one-sided file the tool warns that the
+  other side is empty and writes an empty file for it; that is expected.
+  `--axis source` is not used.
 - **Minimum evidence:** 3 messages dated inside the window, the tool default
   and the minimum the product itself applies (`min_evidence_messages`). Every
   holdout message is new by construction, so no separate "new evidence" check
   is needed. Sources below the minimum, or with no message in the window, are
   not scored. They are listed in a separate table by label, counted by hand
-  against the 103 ids.
+  against the 103 ids. The split counts raw messages and the product counts
+  them after normalisation, so after the build `diagnostics.n_messages` must
+  be at least 3 in every holdout row; a row below that is moved to the table
+  of sources not scored.
 - **Size.** The roadmap's threshold stays at 100. **[maintainer, 23 Dec]**
   N is the number of scored holdout rows, not the 103 sources in the list. If
   N is below 100 the exit criterion is *not met: holdout size*, whatever the
@@ -664,7 +681,9 @@ recalls are measured on the same class.
   unreliable source".
 - *Demonstrated* is used only if the lower end of the paired interval is
   above 0.
-- The result is reported as a count, "k of n".
+- The result is reported as a count, "k of n", for each table: n is `supp`
+  and k is `recall` × `supp` on the `unreliable` row of the `Per class`
+  table, read from the candidate run and from the production run.
 
 **A3. Outcome.** The criterion is met only if A1 reads "Met and
 demonstrated" or "Met at the point estimate, not demonstrated", and A2 is
@@ -693,8 +712,11 @@ the current 53-source holdout it does not demonstrably do so.
 **What is run.** `research/baseline_comparison.py`, unchanged from the commit
 recorded at sign-off, on the holdout dataset, with `--holdout-snapshot` set to
 the exact sources file given to `build_dataset --input`, with
-`--reference 2027-01-11T00:00:00Z` and the settings above. It is run once
-with the candidate and once with production as `--weights`. Its printed
+`--reference 2027-01-11T00:00:00Z` and the settings above. Each run is made
+with `--json` and that output is the raw record: the field names used below
+(`auc_unreliable_difference`, `live_stratum.unreliable_rows`) and the count
+of excluded replicates appear only there, not in the text output. It is run
+once with the candidate and once with production as `--weights`. Its printed
 header "EXPLORATORY, not a confirmation" is fixed text in the script; the
 status of the January run is the one this protocol gives it.
 
@@ -728,8 +750,8 @@ once per comparator. From most to least favourable:
 | Anything else | Worse than the rule |
 
 **Floor.** With fewer than 20 unreliable live sources in the scored holdout
-(`unreliable_rows` of the script's live-feed block) the only verdict allowed
-is "inconclusive". The run is still made and reported. An inconclusive result
+(`live_stratum.unreliable_rows` in the script's `--json` output) the only
+verdict allowed is "inconclusive". The run is still made and reported. An inconclusive result
 is repeated unchanged at the spring attempt. This differs from the 2 December
 proposal, which also allowed "not better by a useful amount" below the floor.
 The change is a recommendation: with so few sources neither a favourable nor
