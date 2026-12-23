@@ -127,6 +127,10 @@ lasciate a metà, cancellare il file di blocco e rilanciare. Non cancellare il
 file di blocco prima di aver guardato. Se hai un dubbio, chiedi a una sessione
 di Claude Code. Per non rischiare, fai il commit dopo ogni applicazione.
 
+Se invece il comando dice che le righe "sono state scritte per intero", le
+righe sono nei file e vanno tenute. Se nomina anche il file di blocco, cancella
+solo quello, senza usare `git restore`.
+
 Puoi rilanciarlo sullo stesso file: le fonti già aggiunte risultano
 `GIÀ PRESENTE` e non vengono ripetute. Il registro invece cresce a ogni
 applicazione, perché registra ogni tentativo.

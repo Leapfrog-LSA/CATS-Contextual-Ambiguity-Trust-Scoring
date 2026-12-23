@@ -94,6 +94,8 @@ PROVENANCE_FILE = "ratings_provenance.csv"
 LABELS_FILE = "labels.jsonl"
 LOG_FILE = "low_tail_additions_log.csv"
 LOCK_FILE = ".add_low_tail.lock"  # exists only while --apply is running, or after it was killed
+# Last words of a lock whose run finished writing.
+WRITTEN_NOTE = "; scrittura completata: le righe sono state scritte per intero"
 TEMPLATE = "examples/low_tail_candidates_template.csv"
 
 #: Columns of the hand-filled candidates file. ``name``, ``rss_url`` and
@@ -624,9 +626,22 @@ def _payload(path: Path, lines: List[str], header: Optional[str] = None) -> str:
 
 
 def _append(path: Path, text: str) -> None:
-    if text:
-        with path.open("ab") as f:
-            f.write(text.encode("utf-8"))
+    # Unbuffered: bytes left in a buffer by an interruption would reach the file after the undo.
+    data = text.encode("utf-8")
+    if data:
+        with path.open("ab", buffering=0) as f:
+            while data:
+                data = data[f.write(data) :]
+            os.fsync(f.fileno())  # on disk before the lock can say so, even if the power goes
+
+
+def _note_written(lock: Path) -> None:
+    """Say in the lock, while it is still ours, that nothing is left halfway: it may outlive the run."""
+    try:
+        with lock.open("a", encoding="utf-8") as f:
+            f.write(WRITTEN_NOTE)
+    except OSError:
+        pass  # only a note: without it the usual, more cautious steps are shown
 
 
 def _csv_line(values: Iterable[str]) -> str:
@@ -676,9 +691,17 @@ class UndoFailed(Exception):
 
 def _repair_steps(lock: Path, log_path: Path) -> str:
     try:
-        note = _CONTROL_RE.sub(" ", lock.read_text(encoding="utf-8", errors="replace")).strip()[:500]
+        text = lock.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        note = ""
+        text = ""
+    note = _CONTROL_RE.sub(" ", text).strip()[:500]
+    if text.endswith(WRITTEN_NOTE):
+        return (
+            f"Appunto lasciato dall'applicazione precedente: {note}\n"
+            "Quell'applicazione aveva finito: le sue righe sono valide e vanno tenute.\n"
+            f"  1. cancella solo {lock}, senza usare git restore;\n"
+            "  2. rilancia: le fonti già aggiunte non vengono ripetute."
+        )
     d = lock.parent
     files = " ".join(str(d / n) for n in (RATINGS_FILE, PROVENANCE_FILE, LABELS_FILE))
     return (
@@ -697,7 +720,7 @@ def _repair_steps(lock: Path, log_path: Path) -> str:
 
 def _lock_message(lock: Path, log_path: Path) -> str:
     return (
-        f"esiste il file {lock}: un'altra applicazione è in corso, oppure si è interrotta a metà. Questo comando non "
+        f"esiste il file {lock}: un'altra applicazione è in corso, oppure si è interrotta. Questo comando non "
         "ha toccato nessun file.\nSe è in corso, aspetta che finisca. Se si è interrotta:\n"
         + _repair_steps(lock, log_path)
     )
@@ -751,12 +774,28 @@ def _exclusive(data_dir: Path, log_path: Path) -> Iterator[Path]:
     lock.unlink(missing_ok=True)
 
 
-def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date, lock: Optional[Path] = None) -> int:
+@dataclass
+class Progress:
+    """Whether every append is done and will not be undone: decides what to say after an interruption."""
+
+    written: bool = False
+
+
+def apply(
+    verdicts: List[Verdict],
+    data_dir: Path,
+    log_path: Path,
+    today: date,
+    lock: Optional[Path] = None,
+    progress: Optional[Progress] = None,
+) -> int:
     """Append accepted rows to the three data files and every verdict to the log, all or nothing.
 
     Returns the number of rows added. On any error, also Ctrl-C, the appends
     are undone and the error is re-raised; :class:`UndoFailed` is raised if
     they cannot be (if a file fails the check, none is cut). The caller holds ``lock``.
+    ``progress.written`` tells the caller, whatever it then catches, whether
+    the rows are on disk.
     """
     ratings: List[str] = []
     provenance: List[str] = []
@@ -792,17 +831,22 @@ def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date, 
         domains = ", ".join(v.domain for v in verdicts if v.outcome == ADDABLE) or "nessuna"
         with lock.open("a", encoding="utf-8") as f:
             f.write(f"; fonti che stava aggiungendo: {domains}")
+    progress = progress or Progress()
     try:
         for w in writes:
             _append(w.path, w.text)
+        progress.written = True  # last statement: an interruption up to here is undone, a later one is not
     except BaseException as exc:
         try:
+            progress.written = False
             _undo_all(writes)
         except BaseException as undo_exc:  # also a second Ctrl-C: keep the lock
             raise UndoFailed(
                 f"{type(exc).__name__}: {exc}; annullamento non riuscito: {type(undo_exc).__name__} {undo_exc}"
             ) from exc
         raise
+    if lock is not None:
+        _note_written(lock)
     for v in verdicts:
         if v.outcome == ADDABLE:
             v.outcome = ADDED
@@ -852,6 +896,18 @@ def _error(message: str) -> int:
     return 2
 
 
+def _written_anyway(lock: Path, exc: BaseException) -> int:
+    """The run stopped after the last append: the rows are there, so do not say they are not."""
+    why = "interrotto" if isinstance(exc, KeyboardInterrupt) else f"{type(exc).__name__}: {exc}"
+    print(
+        f"Il comando si è fermato ({why}) quando aveva già finito di scrivere: le righe nuove e quelle del "
+        "registro sono state scritte per intero. Non serve rilanciare; se lo fai, non si creano doppioni."
+    )
+    if os.path.lexists(lock):
+        print(f"È rimasto il file {lock}: se nessun altro comando è in corso, cancellalo senza usare git restore.")
+    return 0
+
+
 def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today: Optional[date] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m cats.calibration.add_low_tail",
@@ -879,6 +935,7 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
     fetch = fetch or _default_fetch(args.timeout, args.user_agent)
     log_path = args.log or (args.data_dir / LOG_FILE)
     lock = args.data_dir / LOCK_FILE
+    progress = Progress()
 
     def check() -> List[Verdict]:
         candidates = read_candidates(args.candidates)
@@ -895,7 +952,16 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
             return 0
         with _termination_as_ctrl_c(), _exclusive(args.data_dir, log_path) as held:
             verdicts = check()
-            n = apply(verdicts, args.data_dir, log_path, today, held)
+            n = apply(verdicts, args.data_dir, log_path, today, held, progress)
+        print(render(verdicts, applied=True))
+        print(f"\nAPPLICATO: {n} fonte/i aggiunta/e in {RATINGS_FILE}, {PROVENANCE_FILE} e {LABELS_FILE}.")
+        print(f"Registro aggiornato: {log_path} (data {today.isoformat()}, una riga per candidata).")
+        if today > JANUARY_DATA_CUTOFF:
+            print(
+                f"Le fonti aggiunte oggi sono successive al {JANUARY_DATA_CUTOFF.isoformat()}: "
+                "non entrano nel giudizio di gennaio 2027."
+            )
+        return 0
     except InputError as exc:
         return _error(str(exc))
     except UndoFailed as exc:
@@ -906,21 +972,16 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
     except UnicodeDecodeError:
         return _error(f"un file in {args.data_dir} non è in UTF-8. Ripristinalo (git checkout) prima di continuare.")
     except OSError as exc:
+        if progress.written:
+            return _written_anyway(lock, exc)
         return _error(
             f"non riesco a leggere o scrivere un file ({type(exc).__name__}: {exc}). Le righe nuove non sono state "
             "aggiunte. Controlla che i file non siano aperti in Excel o in un altro programma, poi rilancia."
         )
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as exc:
+        if progress.written:
+            return _written_anyway(lock, exc)
         return _error("interrotto. Le righe nuove non sono state aggiunte.")
-    print(render(verdicts, applied=True))
-    print(f"\nAPPLICATO: {n} fonte/i aggiunta/e in {RATINGS_FILE}, {PROVENANCE_FILE} e {LABELS_FILE}.")
-    print(f"Registro aggiornato: {log_path} (data {today.isoformat()}, una riga per candidata).")
-    if today > JANUARY_DATA_CUTOFF:
-        print(
-            f"Le fonti aggiunte oggi sono successive al {JANUARY_DATA_CUTOFF.isoformat()}: "
-            "non entrano nel giudizio di gennaio 2027."
-        )
-    return 0
 
 
 if __name__ == "__main__":

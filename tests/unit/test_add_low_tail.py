@@ -936,3 +936,136 @@ def test_redirect_to_mbfc_does_not_even_resolve_its_name(tmp_path, capsys, monke
     handler = lambda r: httpx.Response(302, headers={"location": "https://mediabiasfactcheck.com/f"})  # noqa: E731
     _run(tmp_path, _data_dir(tmp_path), _candidates(tmp_path, _row()), handler=handler, capsys=capsys)
     assert resolved == ["nuova.example"]
+
+
+# ── The message after an interruption matches what is on disk ───────────────
+DATA_FILES = ("ratings.csv", "ratings_provenance.csv", "labels.jsonl", mod.LOG_FILE)
+
+
+def _run_interrupted_at(k, tmp_path, data):
+    """Run --apply and raise Ctrl-C at the k-th line executed while writing. Returns (rc, reached)."""
+    seen = {"n": 0}
+
+    def tracer(frame, event, arg):
+        code = frame.f_code
+        if code.co_filename != mod.__file__ or code.co_name not in ("apply", "_append", "_exclusive"):
+            return None
+        if event == "line":
+            seen["n"] += 1
+            if seen["n"] == k:
+                raise KeyboardInterrupt
+        return tracer
+
+    old = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        rc = _apply_main(tmp_path, data)
+    finally:
+        sys.settrace(old)
+    return rc, seen["n"] >= k
+
+
+def test_message_is_true_wherever_the_run_is_interrupted(tmp_path, capsys):
+    outcomes = set()
+    for k in range(1, 1000):
+        root = tmp_path / str(k)
+        root.mkdir()
+        data = _data_dir(root)
+        before = _snapshot(data)
+        rc, reached = _run_interrupted_at(k, root, data)
+        captured = capsys.readouterr()
+        if not reached:
+            break
+        after = _snapshot(data)
+        unchanged = all(after.get(name) == before.get(name) for name in DATA_FILES)
+        if rc == 0:
+            outcomes.add("written")
+            assert "scritte per intero" in captured.out and captured.err == "", k
+            assert all(after[n].count(b"\n") == before.get(n, b"\n").count(b"\n") + 1 for n in DATA_FILES), k
+        else:
+            outcomes.add("not written")
+            assert rc == 2 and "non sono state aggiunte" in captured.err, k
+            assert unchanged, k
+    else:
+        pytest.fail("the run never completed")
+    assert outcomes == {"written", "not written"}
+
+
+def test_error_releasing_the_lock_after_the_write_is_reported_as_written(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    real = Path.unlink
+
+    def locked(self, *a, **kw):
+        if self.name == mod.LOCK_FILE:
+            raise PermissionError("in use")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 0 and err == "" and "scritte per intero" in out
+    assert mod.LOCK_FILE in out and "senza usare git restore" in out  # the lock stayed: say how to remove it
+    assert len(_log_rows(data)) == 1 and "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+
+
+def _keep_lock(monkeypatch):
+    real = Path.unlink
+
+    def locked(self, *a, **kw):
+        if self.name == mod.LOCK_FILE:
+            raise PermissionError("in use")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+
+
+@pytest.mark.parametrize("how", ["lock not removable", "killed after the last append"])
+def test_lock_left_after_a_complete_write_never_suggests_git_restore(tmp_path, capsys, monkeypatch, how):
+    data = _data_dir(tmp_path)
+    with monkeypatch.context() as m:
+        _keep_lock(m)  # a killed run does not remove its lock either
+        if how == "killed after the last append":
+            m.setattr(mod, "_written_anyway", lambda *a: 0)  # nor does it print anything
+        assert _apply_main(tmp_path, data) == 0
+    capsys.readouterr()
+    complete = _snapshot(data)
+    for apply in (False, True):
+        rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row("altra.example")), capsys, apply=apply)
+        assert rc == 2 and out == "" and "scritte per intero" in err and "nuova.example" in err
+        assert (
+            "senza usare git restore" in err and "toglile" not in err and f"cancella solo {data / mod.LOCK_FILE}" in err
+        )
+        assert _snapshot(data) == complete
+    (data / mod.LOCK_FILE).unlink()  # following the advice: the rows stay, and a re-run adds nothing
+    rc, out, _ = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 0 and "GIÀ PRESENTE" in out
+    assert (data / "labels.jsonl").read_bytes() == complete["labels.jsonl"]
+
+
+def test_lock_note_says_complete_only_after_the_last_append(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    real, notes = mod._append, []
+
+    def recording(path, text):
+        real(path, text)
+        notes.append((data / mod.LOCK_FILE).read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(mod, "_append", recording)
+    assert _apply_main(tmp_path, data) == 0
+    assert len(notes) == 4 and not any(mod.WRITTEN_NOTE in n for n in notes)
+
+
+def test_failure_to_note_completion_does_not_undo_the_rows(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    monkeypatch.setattr(mod, "_note_written", lambda lock: (_ for _ in ()).throw(KeyboardInterrupt()))
+    rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 0 and err == "" and "scritte per intero" in out
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+    monkeypatch.undo()
+    mod._note_written(tmp_path)  # a lock that cannot be written (here a folder) is not an error
+
+
+def test_ctrl_c_while_the_report_is_printed_says_the_rows_are_written(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    monkeypatch.setattr(mod, "render", lambda *a, **kw: (_ for _ in ()).throw(KeyboardInterrupt()))
+    rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 0 and err == "" and "scritte per intero" in out and mod.LOCK_FILE not in out
