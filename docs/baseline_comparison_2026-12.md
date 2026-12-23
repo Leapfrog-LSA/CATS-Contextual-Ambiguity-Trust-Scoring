@@ -30,7 +30,7 @@ signal, score, band, weight or `ENGINE_VERSION` changes.
    against 0.750 for CATS (difference −0.003, [−0.159, +0.152]). Its AUC for
    the unreliable class is higher as a point value (0.884 against 0.814), but
    that difference is not distinguishable from zero either (−0.070,
-   [−0.204, +0.044]). The intervals are wide: the data cannot tell the two
+   [−0.203, +0.044]). The intervals are wide: the data cannot tell the two
    apart, in either direction.
 3. **On feeds a silence rule cannot see, CATS flags nothing.** Where silence
    is 0 (42 sources, 7 of them unreliable), CATS puts none of the 7 in a low
@@ -130,7 +130,7 @@ AUC difference, CATS minus reference, for the comparisons that matter here:
 | `silence` only | +0.066 [−0.019, +0.169] |
 | Static WP 4.1 weights | +0.009 [−0.090, +0.105] |
 | `median_gap` | +0.032 [−0.118, +0.194] |
-| `newest_age` | −0.070 [−0.204, +0.044] |
+| `newest_age` | −0.070 [−0.203, +0.044] |
 | `silence_then_cadence` | +0.009 [−0.110, +0.141] |
 
 Every interval contains zero. The script prints the same interval for every
