@@ -1042,6 +1042,8 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
                 f"Le fonti aggiunte oggi sono successive al {JANUARY_DATA_CUTOFF.isoformat()}: "
                 "non entrano nel giudizio di gennaio 2027."
             )
+        # Now, not when the interpreter exits: a report that cannot be delivered must be handled here.
+        sys.stdout.flush()
         return 0
     except InputError as exc:
         return _error(str(exc))

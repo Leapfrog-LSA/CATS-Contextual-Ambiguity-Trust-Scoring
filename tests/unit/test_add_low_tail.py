@@ -1209,8 +1209,13 @@ def test_no_descriptor_is_left_open_after_a_run(tmp_path, capsys):
     assert _apply_main(tmp_path, data, domain="altra.example") == 2 and lock not in mod._held
 
 
-def test_output_nobody_reads_does_not_turn_a_finished_write_into_a_failure(tmp_path):
+@pytest.mark.parametrize("unbuffered", [False, True])
+def test_output_nobody_reads_does_not_turn_a_finished_write_into_a_failure(tmp_path, unbuffered):
     # `... --apply | head -0`: the report cannot be printed, but the rows are written.
+    # Buffered output fails only when it is flushed, unbuffered output at the first print: both must end well.
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
+    if unbuffered:
+        env["PYTHONUNBUFFERED"] = "1"
     data = _data_dir(tmp_path)
     cand = _candidates(tmp_path, _row())
     script = (
@@ -1229,7 +1234,9 @@ def test_output_nobody_reads_does_not_turn_a_finished_write_into_a_failure(tmp_p
     read_end, write_end = os.pipe()
     os.close(read_end)  # nobody will read
     try:
-        done = subprocess.run(argv + [TODAY.isoformat()], stdout=write_end, stderr=subprocess.PIPE, timeout=120)
+        done = subprocess.run(
+            argv + [TODAY.isoformat()], stdout=write_end, stderr=subprocess.PIPE, timeout=120, env=env
+        )
     finally:
         os.close(write_end)
     err = done.stderr.decode("utf-8", "replace")
