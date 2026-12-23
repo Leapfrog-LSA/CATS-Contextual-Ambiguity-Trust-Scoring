@@ -9,6 +9,24 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Rehearsal script for the January 2027 protocol**
+  (`research/protocol_rehearsal.py`). It runs the protocol's command sequence
+  with the real tools on committed snapshots (train on messages up to
+  2026-08-31, hold out September): two filtered merges, the source list on
+  the holdout side, two splits with explicit output names, the three SBERT
+  builds (training, holdout, context) with their checks, a fit, the
+  evaluations and the baseline comparison with `--json`.
+  - **Shows counts, timings and checks only.** Logs go to a work directory
+    outside the repository; metric output goes to separate files there,
+    deleted at the end with the fitted weights, also when the run fails or is
+    stopped.
+  - **Stops first if SBERT does not load**, since a build would otherwise fall
+    back to NER and still report the configured backend.
+  - **A rehearsal tool only:** it keeps no run record and cannot run the
+    January protocol itself.
+  - **No score changes:** it changes no score, band, weight or dataset in the
+    repository. With the default inputs it reads nothing dated after
+    2026-09-30.
 - **Italian summary line at the top of the README.** One sentence under the
   English tagline says what CATS is, and that it was designed with GDPR and
   the EU AI Act in mind while no legal compliance assessment has been

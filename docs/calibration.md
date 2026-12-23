@@ -807,7 +807,13 @@ messages and a rehearsed procedure for spring, not a passed criterion.
    different window: train on messages up to 2026-08-31, hold out 2026-09-01
    to 2026-09-30. Any weights file it produces is deleted and is not the
    candidate. Only row counts and timings are read; the metric output is not
-   opened and not committed.
+   opened and not committed. `research/protocol_rehearsal.py --workdir <a
+   directory outside the repository>` runs this sequence on that window with
+   the real command-line tools. Nothing is shown on screen except counts,
+   timings and checks; logs stay in the work directory, and the fitted weights
+   and every metric file are deleted at the end. It keeps no run record (no
+   sha256) and cannot run the January protocol itself. It stops at once if the
+   SBERT model does not load.
 2. Sign this section (below).
 3. Build the training set on the full window, fit the candidate, record its
    sha256.
