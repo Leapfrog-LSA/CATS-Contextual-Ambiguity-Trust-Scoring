@@ -460,6 +460,13 @@ def discover_feed(site_url: str, fetch: Fetch) -> Tuple[Optional[str], str]:
     The "why not" starts with ``feed non trovato`` when the homepage was read
     but lists no usable feed, and with ``feed non scaricabile`` when the
     homepage itself could not be fetched.
+
+    A link is ignored when its address still holds a control character or a
+    line separator. Not every such character gets that far: ``urljoin`` strips
+    a raw line feed, carriage return or tab, and the HTML parser drops or
+    replaces some character references, so the cleaned address is the one
+    checked and, if it is acceptable, used. What is written is always one
+    readable line.
     """
     try:
         html = fetch(site_url)
@@ -707,7 +714,8 @@ def _termination_as_ctrl_c() -> Iterator[None]:
     if threading.current_thread() is threading.main_thread():
         for name in ("SIGTERM", "SIGHUP"):  # SIGHUP does not exist on Windows
             number = getattr(signal, name, None)
-            if number is not None:
+            # A signal the caller chose to ignore (nohup) stays ignored.
+            if number is not None and signal.getsignal(number) is not signal.SIG_IGN:
                 previous[number] = signal.signal(number, stop)
     try:
         yield
@@ -743,12 +751,23 @@ def _exclusive(data_dir: Path, log_path: Path) -> Iterator[Path]:
     lock.unlink(missing_ok=True)
 
 
-def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date, lock: Optional[Path] = None) -> int:
+def apply(
+    verdicts: List[Verdict],
+    data_dir: Path,
+    log_path: Path,
+    today: date,
+    lock: Optional[Path] = None,
+    state: Optional[Dict[str, bool]] = None,
+) -> int:
     """Append accepted rows to the three data files and every verdict to the log, all or nothing.
 
     Returns the number of rows added. On any error, also Ctrl-C, the appends
     are undone and the error is re-raised; :class:`UndoFailed` is raised if
     they cannot be (if a file fails the check, none is cut). The caller holds ``lock``.
+
+    ``state["written"]`` is True from the moment the last append has returned
+    until an undo succeeds, so a caller interrupted after this function has
+    finished its work can tell that the rows are in the files.
     """
     ratings: List[str] = []
     provenance: List[str] = []
@@ -787,6 +806,13 @@ def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date, 
     try:
         for w in writes:
             _append(w.path, w.text)
+        if state is not None:
+            state["written"] = True
+        # Still inside the undo region: an interrupt here is undone like one during the appends.
+        for v in verdicts:
+            if v.outcome == ADDABLE:
+                v.outcome = ADDED
+        return len(labels)
     except BaseException as exc:
         try:
             _undo_all(writes)
@@ -794,11 +820,9 @@ def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date, 
             raise UndoFailed(
                 f"{type(exc).__name__}: {exc}; annullamento non riuscito: {type(undo_exc).__name__} {undo_exc}"
             ) from exc
+        if state is not None:
+            state["written"] = False
         raise
-    for v in verdicts:
-        if v.outcome == ADDABLE:
-            v.outcome = ADDED
-    return len(labels)
 
 
 # ── Report ──────────────────────────────────────────────────────────────────
@@ -871,6 +895,7 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
     fetch = fetch or _default_fetch(args.timeout, args.user_agent)
     log_path = args.log or (args.data_dir / LOG_FILE)
     lock = args.data_dir / LOCK_FILE
+    state: Dict[str, bool] = {"written": False}
 
     def check() -> List[Verdict]:
         candidates = read_candidates(args.candidates)
@@ -887,7 +912,7 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
             return 0
         with _termination_as_ctrl_c(), _exclusive(args.data_dir, log_path) as held:
             verdicts = check()
-            n = apply(verdicts, args.data_dir, log_path, today, held)
+            n = apply(verdicts, args.data_dir, log_path, today, held, state)
     except InputError as exc:
         return _error(str(exc))
     except UndoFailed as exc:
@@ -903,6 +928,12 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
             "aggiunte. Controlla che i file non siano aperti in Excel o in un altro programma, poi rilancia."
         )
     except KeyboardInterrupt:
+        if state["written"]:
+            # The interrupt arrived after the writes had finished: saying "not added" would be false.
+            return _error(
+                "interrotto subito dopo la scrittura. Le righe nuove SONO state aggiunte ai file: "
+                f"controlla con `git status` e `git diff` su {args.data_dir} e sul registro {log_path}."
+            )
         return _error("interrotto. Le righe nuove non sono state aggiunte.")
     print(render(verdicts, applied=True))
     print(f"\nAPPLICATO: {n} fonte/i aggiunta/e in {RATINGS_FILE}, {PROVENANCE_FILE} e {LABELS_FILE}.")

@@ -127,6 +127,12 @@ lasciate a metà, cancellare il file di blocco e rilanciare. Non cancellare il
 file di blocco prima di aver guardato. Se hai un dubbio, chiedi a una sessione
 di Claude Code. Per non rischiare, fai il commit dopo ogni applicazione.
 
+Se interrompi il comando (Ctrl-C, o chiudendo il terminale), il messaggio ti
+dice che cosa è successo: «Le righe nuove non sono state aggiunte» se i file
+sono tornati come erano, oppure «Le righe nuove SONO state aggiunte» se
+l'interruzione è arrivata a scrittura già finita. Nel secondo caso le righe
+sono complete: controlla con `git status` e `git diff`.
+
 Puoi rilanciarlo sullo stesso file: le fonti già aggiunte risultano
 `GIÀ PRESENTE` e non vengono ripetute. Il registro invece cresce a ogni
 applicazione, perché registra ogni tentativo.

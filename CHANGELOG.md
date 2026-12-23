@@ -98,6 +98,20 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   published, and notes that the `gdpr-compliant-ai` topic still repeats the
   old claim. Documentation only.
 
+### Fixed
+- **Low-tail intake command: three small corrections**
+  (`cats/calibration/add_low_tail.py`). The command is not released yet.
+  - **An interrupt right after the writes no longer says the rows were not
+    added.** If Ctrl-C or a stop signal arrives once the last file is written,
+    the message now says the rows are in the files and asks to check with
+    `git status`. An interrupt while the rows are being marked as added is
+    undone like one during the writes.
+  - **An ignored hangup stays ignored.** Under `nohup` the command is no
+    longer stopped when the terminal closes.
+  - **Feed discovery docstring** says which characters are stripped before a
+    link is checked.
+  - No score, band or weight changes; the data files are untouched.
+
 ## [1.12.0] — 2026-12-23
 
 Output-transparency and measurement release.

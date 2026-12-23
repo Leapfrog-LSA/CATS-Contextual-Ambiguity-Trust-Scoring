@@ -908,6 +908,63 @@ def test_termination_is_cleaned_up_like_ctrl_c(tmp_path, capsys, monkeypatch, na
     assert signal.getsignal(getattr(signal, name)) == handler_before
 
 
+def test_interrupt_right_after_the_writes_says_the_rows_were_added(tmp_path, capsys, monkeypatch):
+    # The signal lands after apply() has finished its work but before main() has moved on.
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    real = mod.apply
+
+    def interrupted_on_return(*a, **kw):
+        real(*a, **kw)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(mod, "apply", interrupted_on_return)
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2
+    assert "SONO state aggiunte" in err and "non sono state aggiunte" not in err
+    assert _snapshot(data) != before
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+    assert not os.path.lexists(data / mod.LOCK_FILE)
+
+
+def test_interrupt_while_marking_the_rows_is_undone(tmp_path, capsys, monkeypatch):
+    # After the last append, apply() still runs a loop over the verdicts: an interrupt there is undone too.
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    real = mod.evaluate
+
+    class StopsOnSecondPass(list):
+        passes = 0
+
+        def __iter__(self):
+            type(self).passes += 1
+            if type(self).passes == 3:  # 1: build the lines, 2: names for the lock, 3: mark as added
+                raise KeyboardInterrupt
+            return super().__iter__()
+
+    monkeypatch.setattr(mod, "evaluate", lambda *a: StopsOnSecondPass(real(*a)))
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2 and "non sono state aggiunte" in err
+    assert StopsOnSecondPass.passes == 3
+    assert _snapshot(data) == before
+    assert not os.path.lexists(data / mod.LOCK_FILE)
+
+
+def test_an_ignored_hangup_stays_ignored(tmp_path, capsys):
+    if not hasattr(signal, "SIGHUP"):
+        pytest.skip("no SIGHUP on this platform")
+    previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # what nohup does
+    term_before = signal.getsignal(signal.SIGTERM)
+    try:
+        with mod._termination_as_ctrl_c():
+            assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+            assert signal.getsignal(signal.SIGTERM) != term_before
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+        assert signal.getsignal(signal.SIGTERM) == term_before
+    finally:
+        signal.signal(signal.SIGHUP, previous)
+
+
 def test_dangling_symlink_lock_stops_the_dry_run_too(tmp_path, capsys):
     data = _data_dir(tmp_path)
     (data / mod.LOCK_FILE).symlink_to(tmp_path / "nowhere")
