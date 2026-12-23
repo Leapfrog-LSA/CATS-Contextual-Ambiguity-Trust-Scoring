@@ -990,3 +990,67 @@ def test_error_releasing_the_lock_after_the_write_is_reported_as_written(tmp_pat
     assert rc == 0 and err == "" and "scritte per intero" in out
     assert mod.LOCK_FILE in out and "senza usare git restore" in out  # the lock stayed: say how to remove it
     assert len(_log_rows(data)) == 1 and "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+
+
+def _keep_lock(monkeypatch):
+    real = Path.unlink
+
+    def locked(self, *a, **kw):
+        if self.name == mod.LOCK_FILE:
+            raise PermissionError("in use")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+
+
+@pytest.mark.parametrize("how", ["lock not removable", "killed after the last append"])
+def test_lock_left_after_a_complete_write_never_suggests_git_restore(tmp_path, capsys, monkeypatch, how):
+    data = _data_dir(tmp_path)
+    with monkeypatch.context() as m:
+        _keep_lock(m)  # a killed run does not remove its lock either
+        if how == "killed after the last append":
+            m.setattr(mod, "_written_anyway", lambda *a: 0)  # nor does it print anything
+        assert _apply_main(tmp_path, data) == 0
+    capsys.readouterr()
+    complete = _snapshot(data)
+    for apply in (False, True):
+        rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row("altra.example")), capsys, apply=apply)
+        assert rc == 2 and out == "" and "scritte per intero" in err and "nuova.example" in err
+        assert (
+            "senza usare git restore" in err and "toglile" not in err and f"cancella solo {data / mod.LOCK_FILE}" in err
+        )
+        assert _snapshot(data) == complete
+    (data / mod.LOCK_FILE).unlink()  # following the advice: the rows stay, and a re-run adds nothing
+    rc, out, _ = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 0 and "GIÀ PRESENTE" in out
+    assert (data / "labels.jsonl").read_bytes() == complete["labels.jsonl"]
+
+
+def test_lock_note_says_complete_only_after_the_last_append(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    real, notes = mod._append, []
+
+    def recording(path, text):
+        real(path, text)
+        notes.append((data / mod.LOCK_FILE).read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(mod, "_append", recording)
+    assert _apply_main(tmp_path, data) == 0
+    assert len(notes) == 4 and not any(mod.WRITTEN_NOTE in n for n in notes)
+
+
+def test_failure_to_note_completion_does_not_undo_the_rows(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    monkeypatch.setattr(mod, "_note_written", lambda lock: (_ for _ in ()).throw(KeyboardInterrupt()))
+    rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 0 and err == "" and "scritte per intero" in out
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+    monkeypatch.undo()
+    mod._note_written(tmp_path)  # a lock that cannot be written (here a folder) is not an error
+
+
+def test_ctrl_c_while_the_report_is_printed_says_the_rows_are_written(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    monkeypatch.setattr(mod, "render", lambda *a, **kw: (_ for _ in ()).throw(KeyboardInterrupt()))
+    rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 0 and err == "" and "scritte per intero" in out and mod.LOCK_FILE not in out

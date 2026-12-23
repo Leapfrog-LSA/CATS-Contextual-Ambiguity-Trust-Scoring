@@ -32,7 +32,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     no duplicate) and logs every row to
     `data/low_tail_additions_log.csv` with date, domain, outcome and reason.
   - After an interruption the message matches the files: rows already written
-    in full are reported as written, not as "not added".
+    in full are reported as written, not as "not added", also by the next
+    run if the lock file was left behind.
   - Errors in the input files are explained in Italian, without a traceback.
   - Maintainer guide in Italian: `docs/guida_coda_bassa.md`; runbook
     section in `docs/dataset_expansion_runbook.md`; template and fake

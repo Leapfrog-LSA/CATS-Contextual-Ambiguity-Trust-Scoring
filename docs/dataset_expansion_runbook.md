@@ -192,6 +192,7 @@ python -m cats.calibration.add_low_tail --candidates my_candidates.csv --apply
   `data/.add_low_tail.lock` (git-ignored), so two runs cannot overlap. A run
   killed outright leaves it behind; the command then refuses to run, touches
   nothing and prints the `git diff` / `git restore` steps to follow by hand.
+  If the lock notes that every row was written, it says to delete only the lock.
   A re-run on the same file adds nothing new. `data/Fonti_OSINT.csv` is not
   touched, so — like the curated low tail above — these rows are not
   reproduced by `label_from_ratings`.
