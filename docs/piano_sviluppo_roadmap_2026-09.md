@@ -194,8 +194,9 @@ ritiene che il vincolo le copra, quella parte si può ritirare.
   gennaio (confronto obbligatorio con le baseline, stessa finestra per i due
   bracci, solo fonti con messaggi nuovi, recall sui feed vivi accanto a ogni
   numero, nessuno snapshot successivo al 30 settembre valutato prima della
-  firma). Sono in [`calibration.md`](calibration.md), sezione *Proposed
-  addition*, con sette decisioni lasciate al maintainer.
+  firma). Erano in [`calibration.md`](calibration.md), sezione *Proposed
+  addition*, con sette decisioni lasciate al maintainer; dal 23 dicembre sono
+  la Parte B del protocollo (vedi sotto).
 - **Decisioni del maintainer che questo aggiornamento apre:**
   - adottare o no i requisiti proposti, con margine e soglia minima di fonti
     inaffidabili vive;
@@ -227,9 +228,25 @@ crea la GitHub Release.
   no legal compliance assessment completed", in inglese e in italiano. Il
   README ha la stessa frase in italiano sotto il motto. Resta l'argomento
   (*topic*) `gdpr-compliant-ai`, che ripete la vecchia affermazione.
-- **Ancora aperto prima del 12 gennaio:** firma e data del protocollo di
-  validazione, decisione sui requisiti proposti il 2 dicembre, ampliamento
-  della coda bassa viva (8 fonti al 30 settembre), 0 etichette umane.
+- **Protocollo di gennaio pronto per la firma (23 dicembre).** In
+  [`calibration.md`](calibration.md) ogni decisione aperta ha ora un valore.
+  Quattro le ha scelte il maintainer il 23 dicembre:
+  - il criterio si giudica solo sui messaggi nuovi (dal 1° ottobre 2026 al
+    10 gennaio 2027), non sullo snapshot intero;
+  - il candidato cambia solo i pesi; soglie delle fasce, soglia di `silence`
+    e coefficiente della penalità passano alla primavera;
+  - la coda bassa si amplia per la primavera e non entra nel giudizio di
+    gennaio;
+  - la soglia delle 100 fonti resta.
+
+  Gli altri valori sono raccomandazioni che la firma conferma. Il protocollo
+  scrive in anticipo l'esito atteso: tra 90 e 99 fonti valutate, quindi
+  probabilmente "non raggiunto: dimensione dell'holdout"; concordanza attesa
+  sotto 0,78; confronto con le regole sui timestamp "non conclusivo", perché
+  le fonti inaffidabili in elenco sono 16 e la soglia minima è 20.
+- **Ancora aperto prima del 12 gennaio:** la firma del protocollo, con la
+  scelta se adottare la Parte B (confronto con le regole sui timestamp), e 0
+  etichette umane.
 
 ## Fase 1 — breve termine (0–4 settimane): chiudere il lavoro aperto
 
@@ -356,8 +373,9 @@ Legenda: **S** / **M** / **L** = sforzo piccolo / medio / grande.
 
 - [ ] **Ricalibrazione completa, primo tentativo il 12 gennaio 2027** — **L** —
   dipende dai dati della Fase 2.
-  - Cosa: pesi, bande 80/60/40/20, `silence` per tipo di fonte, coefficiente
-    della penalità di dominio.
+  - Cosa: a gennaio solo i pesi (scelta del maintainer, 23 dicembre); bande
+    80/60/40/20, `silence` per tipo di fonte e coefficiente della penalità di
+    dominio al tentativo di primavera.
   - Criterio di uscita: concordanza ≥ 0,78 su un holdout futuro ≥ 100 fonti e
     recall della coda bassa in miglioramento. Se non è soddisfatto, nuovo
     tentativo in primavera.
@@ -365,6 +383,8 @@ Legenda: **S** / **M** / **L** = sforzo piccolo / medio / grande.
     batta una regola sui timestamp. La proposta di aggiungere quel confronto
     al protocollo aspetta la decisione del maintainer (vedi l'aggiornamento di
     dicembre).
+  - Nota del 23 dicembre: quel confronto è ora la Parte B del protocollo;
+    entra solo se il maintainer la spunta alla firma.
   - **Candidate da valutare (non approvate).** Annotate il 15 novembre 2026,
     con la descrizione controllata sul codice di `main`. Ogni voce è una
     **proposta in attesa di decisione del maintainer**; nessuna ha codice.
