@@ -8,6 +8,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Italian summary line at the top of the README.** One sentence under the
+  English tagline says what CATS is, and that it was designed with GDPR and
+  the EU AI Act in mind while no legal compliance assessment has been
+  completed. Documentation only: no score, band or weight changes.
+
 ## [1.12.0] — 2026-12-23
 
 Output-transparency and measurement release.
