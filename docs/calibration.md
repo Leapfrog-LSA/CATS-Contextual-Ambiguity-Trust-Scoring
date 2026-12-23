@@ -497,27 +497,31 @@ January 2027 recalibration are fixed in the protocol below.
 > inspected. Until then every value below is a proposal.
 >
 > - Values marked **[maintainer, 23 Dec]** were chosen by the maintainer on
->   that date between two written options.
+>   that date between two written options. The mark covers the sentence it
+>   follows; the rest of the paragraph is a recommendation.
 > - Every other value is a recommendation prepared for the maintainer. Signing
 >   confirms it; the maintainer may change any of them before signing, and none
 >   afterwards.
 > - Scores stay ordinal, not calibrated probabilities (WP 4.1/4.3). Labels are
 >   distant supervision (MBFC ratings and a disinformation registry); there are
 >   no human labels.
+> - Runs on the committed 53-source holdout only exercise the tooling. They
+>   say nothing about the exit criterion.
 
 ### What is being judged
 
-- **The candidate is one weights file.** **[maintainer, 23 Dec]** The January
-  candidate changes the aggregation weights only. Band cutoffs (80/60/40/20),
-  the silence threshold (96 h) and the domain-penalty coefficient (0.6) stay
-  at their shipped values and are deferred to the spring attempt: the tools
-  can compare two weights tables on one dataset, and nothing else.
+- **The candidate is one weights file.** The January candidate changes the
+  aggregation weights only. **[maintainer, 23 Dec]** Band cutoffs
+  (80/60/40/20), the silence threshold (96 h) and the domain-penalty
+  coefficient (0.6) stay at their shipped values and are deferred to the
+  spring attempt: the tools can compare two weights tables on one dataset, and
+  nothing else.
 - **How the candidate is produced:** `python -m cats.calibration` on the
   training build, with `--metric spearman --generations 80 --pop-size 60
   --seed 7`. These are the settings of the shipped table
   (`docs/calibration_findings_2026-07-28.md`), so the candidate differs from
-  production by its training data alone. The seed has no default and must be
-  passed.
+  production by its training data alone. Without `--seed` the run is not
+  reproducible, so it must be passed.
 - **One candidate, frozen first.** The candidate's sha256 is written into the
   run record before the holdout files are downloaded. No second candidate is
   scored on the January holdout.
@@ -529,18 +533,23 @@ January 2027 recalibration are fixed in the protocol below.
 - **Sources.** Only sources whose `source_id` is in
   `data/snapshots/labelled_sources_2026-09-30.jsonl` (103 ids, sha256
   `6890aadb…51f30f`) are scored. They are the same sources used for training:
-  "future" means a later period, not sources never seen.
+  "future" means a later period, not sources never seen. No tool filters by
+  source, so after each merge the records whose `source_id` is not in that
+  file are removed with a few lines of Python kept in the run record, and the
+  removed ids are listed. This applies to the holdout and to the context run.
 - **Training side.** The 67 files in `data/snapshots/` of this repository
   (2026-07-02 to 2026-09-30) and nothing else, merged with
   `merge_snapshots --not-before 2026-06-01 --not-after 2026-09-30`.
-- **Holdout side: new messages only.** **[maintainer, 23 Dec]** Messages
-  dated 2026-10-01 to 2027-01-10, one row per source. All files at one
-  recorded commit of the private `cats-snapshots` repository are fetched once
-  into a directory of their own
-  (`fetch_snapshots --ref <commit> --dest <separate directory>`) and merged
-  with `merge_snapshots --not-before 2026-10-01 --not-after 2027-01-10`. The
-  date filter does the selection. The file names in range, and the days with
-  no file, are recorded before any score is read.
+- **Holdout side: new messages only.** Messages dated 2026-10-01 to
+  2027-01-10, one row per source. **[maintainer, 23 Dec]** The files of the
+  private `cats-snapshots` repository are fetched once, at the head of its
+  default branch at the moment of the fetch, into a directory of their own
+  (`fetch_snapshots --ref <commit> --dest <separate directory>`); the commit
+  is recorded. Every snapshot file at that commit is an input, including files
+  dated after 2027-01-10, and they are merged with
+  `merge_snapshots --not-before 2026-10-01 --not-after 2027-01-10`. The date
+  filter does the selection. The file names in range, and the days with no
+  file, are recorded before any score is read.
 - **Split:** each merged file goes through
   `split --axis message --cutoff 2026-10-01T00:00:00Z --min-messages 3`. On a
   one-sided file the tool warns that the other side is empty; that is
@@ -551,19 +560,23 @@ January 2027 recalibration are fixed in the protocol below.
   is needed. Sources below the minimum, or with no message in the window, are
   not scored. They are listed in a separate table by label, counted by hand
   against the 103 ids.
-- **Size.** **[maintainer, 23 Dec]** N is the number of scored holdout rows.
-  The roadmap's threshold stays at 100. If N is below 100 the exit criterion
-  is *not met: holdout size*, whatever the concordance; the run is still made
-  and reported in full.
-- **Low tail.** **[maintainer, 23 Dec]** New unreliable sources are added for
-  the spring attempt, not for January. Work starts after signature. The source
-  is the MBFC Factual Reporting rating, read by the maintainer and recorded
-  with URL and date in `data/ratings_provenance.csv`. A candidate source is
-  chosen by rating alone, before any scoring; it is skipped only if it is
-  already present or its feed cannot be fetched, and each skip is logged.
-  Sources added after 2026-09-30 are not scored in January.
+- **Size.** The roadmap's threshold stays at 100. **[maintainer, 23 Dec]**
+  N is the number of scored holdout rows, not the 103 sources in the list. If
+  N is below 100 the exit criterion is *not met: holdout size*, whatever the
+  concordance; the run is still made and reported in full.
+- **Low tail.** New unreliable sources are added for the spring attempt, not
+  for January. **[maintainer, 23 Dec]** Work starts after signature. The
+  source is the MBFC Factual Reporting rating, read by the maintainer and
+  recorded with URL and date in `data/ratings_provenance.csv`. A candidate
+  source is chosen by rating alone, before any scoring; it is skipped only if
+  it is already present or its feed cannot be fetched, and each skip is
+  logged. Sources added after 2026-09-30 are not scored in January. Whether
+  this work may start before counsel has answered on the MBFC terms (see
+  *Left to counsel*) is not decided here; the maintainer records that decision
+  with the first new row.
 - **Context run, no verdict.** The single newest snapshot file dated on or
-  before 2027-01-10, built as it is, is evaluated and reported next to the
+  before 2027-01-10, limited to the 103 ids and otherwise built as it is, is
+  evaluated with production and with the candidate and reported next to the
   holdout as the continuation of the 0.750 series. Rows of feeds with no new
   item repeat training rows, so it carries no verdict.
 - **Labels.** Taken as stored in the snapshots. Sources whose label differs
@@ -598,6 +611,24 @@ January 2027 recalibration are fixed in the protocol below.
   identical settings, and the failure is logged. No setting changes after the
   first holdout metric is seen.
 
+**In plain words**
+
+- *Concordance:* take every pair of sources with different labels; it is the
+  share of pairs where the score puts the better-labelled source higher. 0.5
+  is a coin flip, 1.0 is perfect. Labels have six levels (10, 30, 50, 70, 85,
+  95).
+- *Two-class AUC:* the same share, counting only pairs made of one unreliable
+  source (label below 40) and one other source.
+- *Interval:* the measurement is repeated 10,000 times on source lists drawn
+  at random, with repeats, from the scored sources. The interval is the range
+  that holds the middle 95% of those results. It shows how much the number
+  depends on which sources happen to be in the list.
+- *Paired difference:* both tables, or the score and a rule, are measured on
+  the same random lists each time, and the interval is for the gap between
+  them. If the whole interval is above 0, the first is better on these
+  sources.
+- *Lower end, upper end:* the two limits of an interval.
+
 ### Part A — the exit criterion
 
 Every point estimate is reported with its interval, with the paired
@@ -608,14 +639,14 @@ comparison candidate against production (`--compare-weights`), and with the
 concordance (the line `Concordance (AUC~)` of `cats.calibration.evaluate`),
 without the domain-provenance penalty, on the holdout defined above. The
 threshold 0.78 applies to the point estimate, and the interval fixes the
-wording:
+wording. The table is read from the top; the first matching row wins.
 
 | Result | Wording |
 |---|---|
 | N below 100 | Not met: holdout size |
-| Lower end of the interval at or above 0.78 | Met and demonstrated |
-| Point estimate at or above 0.78, lower end below | Met at the point estimate, not demonstrated |
-| Point estimate below 0.78 | Not met |
+| Point estimate and lower end both at or above 0.78 | Met and demonstrated |
+| Point estimate at or above 0.78 | Met at the point estimate, not demonstrated |
+| Anything else | Not met |
 
 The number is never published without its interval and this wording.
 
@@ -624,15 +655,22 @@ the unreliable class, candidate minus production, on the same rows, from
 `--compare-weights`. The band cutoffs are unchanged in January, so the two
 recalls are measured on the same class.
 
+- *Flagged* means the score, without the domain penalty, falls in band low
+  or very_low (below 40).
 - *Improving* means at least one more unreliable source flagged, net, with
   macro-F1 not lower than production's (read from a second run with
   `--weights data/calibrated_weights.json`).
+- If the scored holdout has no unreliable source, A2 is "not improving: no
+  unreliable source".
 - *Demonstrated* is used only if the lower end of the paired interval is
   above 0.
 - The result is reported as a count, "k of n".
 
-**A3. Outcome.** The criterion is met only if A1 is "met" in either wording
-and A2 is "improving". If it is met, the candidate becomes eligible to ship;
+**A3. Outcome.** The criterion is met only if A1 reads "Met and
+demonstrated" or "Met at the point estimate, not demonstrated", and A2 is
+"improving". The outcome is always stated with both qualifiers, for example
+"met at the point estimate; recall improving by 1 of 8, not demonstrated". If
+it is met, the candidate becomes eligible to ship;
 releasing it stays a separate maintainer decision. If it is not met,
 production stays unchanged, the candidate is not released on the strength of
 any secondary figure, and the spring attempt follows as the roadmap says.
@@ -686,18 +724,24 @@ once per comparator. From most to least favourable:
 | Lower end above 0.05 | Demonstrated |
 | Lower end above 0 | Better, size unproven |
 | Upper end at or above 0.05 | Inconclusive |
-| Anything else | Not better by a useful amount |
+| Upper end at or above 0 | Not better by a useful amount |
+| Anything else | Worse than the rule |
 
 **Floor.** With fewer than 20 unreliable live sources in the scored holdout
 (`unreliable_rows` of the script's live-feed block) the only verdict allowed
 is "inconclusive". The run is still made and reported. An inconclusive result
-is repeated unchanged at the spring attempt.
+is repeated unchanged at the spring attempt. This differs from the 2 December
+proposal, which also allowed "not better by a useful amount" below the floor.
+The change is a recommendation: with so few sources neither a favourable nor
+an unfavourable verdict can be trusted. The floor of 20 is a judgement with no
+data behind the value.
 
 **Scope of the verdict.** It holds "among sources with at least 3 new
 messages in the window". The table of excluded sources shows how many
 unreliable sources a rule "no new item in the window" would have flagged. The
 score cannot see the gap between a source's last item and the reference
-instant; `newest_age` can.
+instant; `newest_age` can. The verdict is not checked separately on
+MBFC-rated labels or by language.
 
 **Reported next to every headline number:** recall of the unreliable class on
 live feeds, the count of unreliable live sources, and the pair split "silence
@@ -712,35 +756,45 @@ figure with the domain penalty and its interval; the split by label origin
 These are expectations, signed in advance so that a result is not re-read
 afterwards. They are not results.
 
-- **N.** With today's source list, between 90 and 100 scored sources: feeds
-  that stopped publishing have no new message. "Not met: holdout size" is the
-  likely outcome of A1.
-- **Concordance.** On holdouts restricted to new messages the earlier
-  measurements of this quantity are 0.537 and 0.563
-  (`calibration_findings_2026-08-21.md`), and 0.658 where silence is 0
-  (`baseline_comparison_2026-12.md`), not 0.750. A point estimate at or above
-  0.78 is not expected.
-- **Recall.** About 8 unreliable sources are expected in the scored holdout,
-  so one source is about 12 points. Production flagged none of the unreliable
-  sources that publish regularly on the old holdout; a production recall of 0
-  is expected.
-- **Part B.** The count of unreliable live sources is expected to be 7 or 8,
-  below the floor of 20. The expected verdict is "inconclusive".
+- **N.** In the 2026-09-30 snapshot 93 of the 103 sources had an item in the
+  last 14 days and 96 in the last 90: feeds that stopped publishing have no
+  new message. Between 90 and 99 scored sources are expected, below the
+  threshold. "Not met: holdout size" is the likely outcome of A1.
+- **Concordance.** The two earlier measurements on holdouts made only of
+  later messages are 0.563 (25 July, 45 rows) and 0.537 (21 August, 75 rows),
+  both for production (`calibration_findings_2026-08-21.md`). On the 53-source
+  snapshot holdout, where the headline is 0.750, the 42 sources with silence
+  0 give 0.658 (`baseline_comparison_2026-12.md`). A point estimate at or
+  above 0.78 is not expected.
+- **Recall.** The source list holds 16 unreliable sources; 8 had an item in
+  the last 14 days of September and 9 in the last 90. About 8 are expected in
+  the scored holdout, so one source is about 12 points. Production flagged
+  none of the unreliable sources that publish regularly on the old holdout; a
+  production recall of 0 is expected.
+- **Part B.** The source list holds 16 unreliable sources in all, and the
+  floor is 20. The January verdict can therefore only be "inconclusive",
+  unless labels change. Adopting Part B in January buys the measurements and a
+  rehearsal, not a verdict.
 
 The value of the January run is therefore a clean measurement on new
 messages and a rehearsed procedure for spring, not a passed criterion.
 
 ### Order of operations
 
-1. Rehearse the whole run sheet with SBERT on the committed snapshots. Read
-   only row counts and timings from it.
+1. Rehearse the commands with SBERT on the committed snapshots, on a
+   different window: train on messages up to 2026-08-31, hold out 2026-09-01
+   to 2026-09-30. Any weights file it produces is deleted and is not the
+   candidate. Only row counts and timings are read; the metric output is not
+   opened and not committed.
 2. Sign this section (below).
-3. Build the training set, fit the candidate, record its sha256.
+3. Build the training set on the full window, fit the candidate, record its
+   sha256.
 4. Only then fetch `cats-snapshots` at one commit; record the commit and the
    sha256 of every file used.
 5. Build the holdout and the context dataset; check the SBERT and
    skipped-rows rules.
-6. Run Part A, then Part B. Commit the raw output unchanged, then the report.
+6. Run Part A, then Part B if adopted. Commit the raw output unchanged, then
+   the report.
 
 If the private collection has gaps, or ends before 2027-01-10, the run is
 made on what exists inside the window and the missing days are listed. The

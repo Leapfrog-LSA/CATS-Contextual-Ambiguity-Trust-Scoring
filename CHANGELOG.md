@@ -16,8 +16,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - **January 2027 validation protocol prepared for signature**
-  (`docs/calibration.md`). Every open decision now has a value, and the
-  2 December proposal on baselines becomes Part B, adopted only if the
+  (`docs/calibration.md`). Every decision that belongs to the maintainer now
+  has a chosen or recommended value; three matters are left to counsel, and
+  the 2 December proposal on baselines becomes Part B, adopted only if the
   maintainer ticks it at sign-off.
   - **Chosen by the maintainer on 23 December:** the exit criterion is judged
     on new messages only (2026-10-01 to 2027-01-10); the candidate changes the
@@ -30,7 +31,11 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     record with the run.
   - **Expected outcome written in advance:** fewer than 100 scored sources,
     concordance below 0.78, and an inconclusive comparison with timestamp
-    rules.
+    rules (the source list holds 16 unreliable sources, the floor is 20).
+  - **Changed from the 2 December proposal:** below the floor the only
+    verdict allowed is "inconclusive" (the proposal also allowed "not better
+    by a useful amount"); the reading table gains a first-match rule and a
+    "worse than the rule" row.
   - **Not filled in:** the sign-off, the statement that no later snapshot has
     been scored, and everything left to counsel. Documentation only: no score,
     band or weight changes.
