@@ -3,7 +3,7 @@
 *Per il maintainer. Serve a preparare il tentativo di primavera 2027.*
 
 Questa guida spiega come aggiungere al registro di CATS nuove fonti
-inaffidabili, cioè con rating MBFC **Low** o **Very Low**. Ti basta un file
+inaffidabili, cioè con rating MBFC **Low** o **Very Low**. Ti bastano un file
 compilato a mano e un comando. Il comando prima controlla e basta. Scrive solo
 se glielo chiedi.
 
@@ -82,9 +82,9 @@ esiti:
 | `SALTATA` | Il feed non va: **non scaricabile** (il sito non risponde o rifiuta), **non interpretabile** (non è un feed RSS/Atom valido, oppure non contiene nessun articolo con data e testo), oppure **non trovato** (`rss_url` vuoto e la homepage non ne indica uno) |
 | `NON VALIDA` | Un errore nella riga, scritto sotto: manca un dato, il rating non è Low o Very Low, una data o un indirizzo scritti male, un nome già usato. Correggi la riga e rilancia |
 
-`GIÀ PRESENTE` e `SALTATA` escludono la fonte: il protocollo ammette solo una
-fonte già presente o un feed che non si scarica. `NON VALIDA` non è
-un'esclusione: è un errore da correggere.
+`GIÀ PRESENTE` e `SALTATA` escludono la fonte: il protocollo ammette solo due
+motivi di esclusione, cioè la fonte è già presente oppure il feed non si
+scarica. `NON VALIDA` non è un'esclusione: è un errore da correggere.
 
 Accanto alle righe aggiungibili vedi anche il numero di articoli nel feed. È
 solo un'informazione: **non è un criterio** e non decide nulla. Come nel
@@ -107,7 +107,8 @@ Quando l'esito ti convince, rilancia lo stesso comando con `--apply`:
 python -m cats.calibration.add_low_tail --candidates candidate_coda_bassa.csv --apply
 ```
 
-Il comando ricontrolla tutto e poi:
+Il comando ricontrolla tutto e poi scrive. Le righe che prima erano
+`AGGIUNGIBILE` ora risultano `AGGIUNTA`. In particolare:
 
 - **aggiunge in fondo** le righe nuove a `data/ratings.csv`,
   `data/ratings_provenance.csv` e `data/labels.jsonl`. Le righe che c'erano
@@ -118,7 +119,8 @@ Il comando ricontrolla tutto e poi:
 
 Le scritture avvengono **tutte o nessuna**. Se qualcosa va storto (disco pieno,
 un file aperto in Excel), il comando rimette i file come erano e te lo dice.
-Se invece il computer si spegne a metà, resta un file di blocco,
+Se invece il computer si spegne a metà, o il comando non riesce a rimettere i
+file come erano, resta un file di blocco,
 `data/.add_low_tail.lock`. Finché c'è, il comando si ferma, non tocca nulla e
 ti scrive i passi da fare: guardare che cosa è cambiato, togliere le righe
 lasciate a metà, cancellare il file di blocco e rilanciare. Non cancellare il

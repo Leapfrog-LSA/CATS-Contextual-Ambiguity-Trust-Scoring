@@ -3,8 +3,10 @@
 import ast
 import csv
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from datetime import date
@@ -14,6 +16,7 @@ import httpx
 import pytest
 
 import cats.calibration.add_low_tail as mod
+from cats.calibration.collect_rss import _read_jsonl
 
 REPO_DATA = Path(__file__).resolve().parents[2] / "data"
 TODAY = date(2027, 2, 1)
@@ -837,3 +840,84 @@ def test_feed_link_on_mbfc_found_on_a_homepage_is_ignored(tmp_path, capsys):
     _, out = _run(tmp_path, data, _candidates(tmp_path, _row(rss_url="")), handler=handler, capsys=capsys)
     assert "feed non trovato" in out
     assert not any("mediabiasfactcheck" in u for u in calls)
+
+
+# ── Review round 3: nothing the collector cannot read, whatever its origin ──
+SEPARATORS = ["\u2028", "\u2029", "\u0085", "&#x2028;", "&#133;", "\x0b", "\x0c", "\x1c", "\x1e"]
+
+
+@pytest.mark.parametrize("sep", SEPARATORS)
+def test_discovered_feed_with_a_line_separator_is_ignored(tmp_path, capsys, sep):
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    link = '<link rel="alternate" type="application/rss+xml" href="/{}">'
+    pages = {"/": link.format(f"fe{sep}ed")}
+
+    def handler(request):
+        return httpx.Response(200, text=pages.get(request.url.path, RSS))
+
+    _, out = _run(tmp_path, data, _candidates(tmp_path, _row(rss_url="")), handler=handler, apply=True, capsys=capsys)
+    after = _snapshot(data)
+    if "AGGIUNTA" not in out:
+        assert "feed non trovato" in out and after["labels.jsonl"] == before["labels.jsonl"]
+    assert len(_read_jsonl(data / "labels.jsonl")) == after["labels.jsonl"].count(b"\n")
+
+    pages["/"] += link.format("good/")  # a clean link after the bad one is still used
+    _, out = _run(tmp_path, data, _candidates(tmp_path, _row(rss_url="")), handler=handler, apply=True, capsys=capsys)
+    assert len(_read_jsonl(data / "labels.jsonl")) == 2
+
+
+@pytest.mark.parametrize("field", ["source_id", "url", "rss"])
+@pytest.mark.parametrize("sep", ["\u2028", "\u0085"])
+def test_apply_refuses_any_line_the_collector_could_not_read(tmp_path, capsys, monkeypatch, field, sep):
+    """Even if a check upstream missed it: nothing is written and the lock is released."""
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    real = mod.evaluate
+
+    def poisoned(*a):
+        verdicts = real(*a)
+        verdicts[0].labels_record[field] += sep
+        return verdicts
+
+    monkeypatch.setattr(mod, "evaluate", poisoned)
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2 and "carattere non ammesso" in err
+    assert _snapshot(data) == before
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+@pytest.mark.parametrize("during", ["evaluate", "_append"])
+def test_termination_is_cleaned_up_like_ctrl_c(tmp_path, capsys, monkeypatch, name, during):
+    if not hasattr(signal, name):
+        pytest.skip(f"no {name} on this platform")
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    handler_before = signal.getsignal(getattr(signal, name))
+    real = getattr(mod, during)
+
+    def stopped(*a):
+        result = real(*a)
+        assert signal.getsignal(getattr(signal, name)) != handler_before  # never signal pytest itself
+        os.kill(os.getpid(), getattr(signal, name))
+        return result
+
+    monkeypatch.setattr(mod, during, stopped)
+    assert _apply_main(tmp_path, data) == 2
+    assert _snapshot(data) == before
+    assert signal.getsignal(getattr(signal, name)) == handler_before
+
+
+def test_dangling_symlink_lock_stops_the_dry_run_too(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    (data / mod.LOCK_FILE).symlink_to(tmp_path / "nowhere")
+    for apply in (False, True):
+        assert _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=apply)[0] == 2
+
+
+def test_redirect_to_mbfc_does_not_even_resolve_its_name(tmp_path, capsys, monkeypatch):
+    resolved = []
+    monkeypatch.setattr("cats.core.url_guard._resolve_host", lambda h: resolved.append(h) or ["93.184.216.34"])
+    handler = lambda r: httpx.Response(302, headers={"location": "https://mediabiasfactcheck.com/f"})  # noqa: E731
+    _run(tmp_path, _data_dir(tmp_path), _candidates(tmp_path, _row()), handler=handler, capsys=capsys)
+    assert resolved == ["nuova.example"]

@@ -69,8 +69,11 @@ import argparse
 import csv
 import io
 import json
+import os
 import re
+import signal
 import sys
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -469,7 +472,8 @@ def discover_feed(site_url: str, fetch: Fetch) -> Tuple[Optional[str], str]:
         pass
     for href in finder.hrefs:
         url = urljoin(site_url, href)
-        if _is_http_url(url) and not _is_mbfc(host_key(url)):
+        # The href is written by the site: same character rule as the hand-filled columns.
+        if _is_http_url(url) and not _is_mbfc(host_key(url)) and not _CONTROL_RE.search(url):
             return url, ""
     return None, (
         "feed non trovato (rss_url vuoto e la homepage non ne indica uno): "
@@ -674,11 +678,11 @@ def _repair_steps(lock: Path, log_path: Path) -> str:
         (f"Appunto lasciato dall'applicazione interrotta: {note}\n" if note else "")
         + f"  1. guarda che cosa è cambiato: git status {d}   e poi   git diff {d}\n"
         "  2. se non è cambiato nulla, vai al punto 5;\n"
-        "  3. se le uniche righe nuove sono quelle dell'applicazione interrotta, toglile con:\n"
+        "  3. se le uniche modifiche sono le righe aggiunte dall'applicazione interrotta, toglile con:\n"
         f"       git restore {files}\n"
         f"     Poi il registro {log_path}: se git status lo segna come modificato, git restore anche su quello; se lo "
         "segna come nuovo (untracked), aprilo e cancellalo solo se contiene soltanto quell'applicazione;\n"
-        "  4. se ci sono anche altre righe nuove, NON usare git restore: le perderesti. Togli a mano solo quelle "
+        "  4. se ci sono anche altre modifiche, NON usare git restore: le perderesti. Togli a mano solo le righe "
         "dell'applicazione interrotta, o chiedi aiuto a una sessione di Claude Code;\n"
         f"  5. cancella {lock} e rilancia."
     )
@@ -690,6 +694,26 @@ def _lock_message(lock: Path, log_path: Path) -> str:
         "ha toccato nessun file.\nSe è in corso, aspetta che finisca. Se si è interrotta:\n"
         + _repair_steps(lock, log_path)
     )
+
+
+@contextmanager
+def _termination_as_ctrl_c() -> Iterator[None]:
+    """Treat a closed terminal or a polite kill like Ctrl-C, so that the appends are undone and the lock released."""
+
+    def stop(signum: int, frame: object) -> None:
+        raise KeyboardInterrupt
+
+    previous = {}
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGTERM", "SIGHUP"):  # SIGHUP does not exist on Windows
+            number = getattr(signal, name, None)
+            if number is not None:
+                previous[number] = signal.signal(number, stop)
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
 
 
 @contextmanager
@@ -739,6 +763,12 @@ def apply(verdicts: List[Verdict], data_dir: Path, log_path: Path, today: date, 
             labels.append(json.dumps(v.labels_record, ensure_ascii=False))
             reason = "; ".join(p for p in (f"rating {v.rating}", f"feed {v.labels_record['rss']}", v.reason) if p)
         log_lines.append(_csv_line((today.isoformat(), v.domain, ADDED if v.outcome == ADDABLE else v.outcome, reason)))
+
+    # Last line of defence, whatever the origin of a value: the collector reads
+    # labels.jsonl with splitlines(), so one stray separator would make it unreadable.
+    for line in ratings + provenance + labels + log_lines:
+        if _CONTROL_RE.search(line) or len(line.splitlines()) != 1:
+            raise InputError(f"una riga contiene un carattere non ammesso, non scrivo nulla: {ascii(line)[:200]}")
 
     planned = (
         (data_dir / RATINGS_FILE, ratings, None),
@@ -848,14 +878,14 @@ def main(argv: Optional[List[str]] = None, fetch: Optional[Fetch] = None, today:
 
     try:
         if not args.apply:
-            if lock.exists():
+            if os.path.lexists(lock):  # also a dangling symlink, which --apply refuses too
                 raise InputError(_lock_message(lock, log_path))
             print(render(check(), applied=False))
             print(
                 "\nPROVA: nessun file è stato modificato. Per scrivere le righe aggiungibili, rilanciare con --apply."
             )
             return 0
-        with _exclusive(args.data_dir, log_path) as held:
+        with _termination_as_ctrl_c(), _exclusive(args.data_dir, log_path) as held:
             verdicts = check()
             n = apply(verdicts, args.data_dir, log_path, today, held)
     except InputError as exc:

@@ -277,9 +277,9 @@ def _fetch_via_curl(
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         try:
-            check_url(current, allow_private=allow_private)
             if on_hop is not None:
                 on_hop(current)
+            check_url(current, allow_private=allow_private)
         except UnsafeURLError as exc:
             logger.warning("collect_rss_curl_redirect_refused", url=current, reason=str(exc))
             return None
@@ -335,9 +335,9 @@ def _get_capped(
     """
     current = url
     for _ in range(MAX_REDIRECTS + 1):
-        check_url(current, allow_private=allow_private)
         if on_hop is not None:
             on_hop(current)
+        check_url(current, allow_private=allow_private)
         with client.stream("GET", current, follow_redirects=False) as resp:
             if resp.is_redirect:
                 current = str(resp.url.join(resp.headers["location"]))
@@ -370,7 +370,7 @@ def fetch_feed(
     ``ValueError`` on an HTTP error, an oversize body or too many redirects.
     ``allow_private=True`` lifts the address check for deliberate local use.
     ``on_hop``, if given, is called with the URL and with each redirect target
-    before it is requested; it refuses one by raising ``UnsafeURLError``.
+    before its host is resolved or requested; it refuses one by raising ``UnsafeURLError``.
     """
     try:
         return _get_capped(url, client, max_bytes, allow_private, on_hop)
