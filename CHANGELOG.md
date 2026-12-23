@@ -14,6 +14,13 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the EU AI Act in mind while no legal compliance assessment has been
   completed. Documentation only: no score, band or weight changes.
 
+### Changed
+- **Roadmap: the repository description is corrected.** The maintainer
+  replaced "GDPR & EU AI Act compliant" in the GitHub description on
+  23 December; the roadmap marks the item done, records that 1.12.0 is
+  published, and notes that the `gdpr-compliant-ai` topic still repeats the
+  old claim. Documentation only.
+
 ## [1.12.0] — 2026-12-23
 
 Output-transparency and measurement release.
