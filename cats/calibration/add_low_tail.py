@@ -460,6 +460,13 @@ def discover_feed(site_url: str, fetch: Fetch) -> Tuple[Optional[str], str]:
     The "why not" starts with ``feed non trovato`` when the homepage was read
     but lists no usable feed, and with ``feed non scaricabile`` when the
     homepage itself could not be fetched.
+
+    A link is ignored when its address still holds a control character or a
+    line separator. Not every such character gets that far: ``urljoin`` strips
+    a raw line feed, carriage return or tab, and the HTML parser drops or
+    replaces some character references, so the cleaned address is the one
+    checked and, if it is acceptable, used. What is written is always one
+    readable line.
     """
     try:
         html = fetch(site_url)
@@ -707,7 +714,8 @@ def _termination_as_ctrl_c() -> Iterator[None]:
     if threading.current_thread() is threading.main_thread():
         for name in ("SIGTERM", "SIGHUP"):  # SIGHUP does not exist on Windows
             number = getattr(signal, name, None)
-            if number is not None:
+            # A signal the caller chose to ignore (nohup) stays ignored.
+            if number is not None and signal.getsignal(number) is not signal.SIG_IGN:
                 previous[number] = signal.signal(number, stop)
     try:
         yield

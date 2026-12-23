@@ -908,6 +908,21 @@ def test_termination_is_cleaned_up_like_ctrl_c(tmp_path, capsys, monkeypatch, na
     assert signal.getsignal(getattr(signal, name)) == handler_before
 
 
+def test_an_ignored_hangup_stays_ignored(tmp_path, capsys):
+    if not hasattr(signal, "SIGHUP"):
+        pytest.skip("no SIGHUP on this platform")
+    previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # what nohup does
+    term_before = signal.getsignal(signal.SIGTERM)
+    try:
+        with mod._termination_as_ctrl_c():
+            assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+            assert signal.getsignal(signal.SIGTERM) != term_before
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+        assert signal.getsignal(signal.SIGTERM) == term_before
+    finally:
+        signal.signal(signal.SIGHUP, previous)
+
+
 def test_dangling_symlink_lock_stops_the_dry_run_too(tmp_path, capsys):
     data = _data_dir(tmp_path)
     (data / mod.LOCK_FILE).symlink_to(tmp_path / "nowhere")

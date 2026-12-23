@@ -98,6 +98,13 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   published, and notes that the `gdpr-compliant-ai` topic still repeats the
   old claim. Documentation only.
 
+### Fixed
+- **Low-tail intake command: an ignored hangup stays ignored**
+  (`cats/calibration/add_low_tail.py`). Under `nohup` the command is no longer
+  stopped when the terminal closes. The feed-discovery docstring also says
+  which characters are stripped before a link is checked. The command is not
+  released yet; no score, band or weight changes, data files untouched.
+
 ## [1.12.0] — 2026-12-23
 
 Output-transparency and measurement release.
