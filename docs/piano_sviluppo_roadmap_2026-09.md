@@ -3,8 +3,8 @@
 > Aggiornamento della [roadmap di luglio](piano_sviluppo_roadmap_2026-07.md)
 > allo stato della **v1.7.0 / ENGINE 1.4** (25 settembre 2026), **rivisto il
 > 4 ottobre 2026 alla v1.9.0, il 6 ottobre alla v1.9.1, il 21 ottobre alla
-> v1.10.0, il 12 novembre e il 15 novembre alla v1.11.0, e il 2 dicembre**
-> (stesso ENGINE 1.4: nessun segnale, peso o banda cambiato). Le voci già chiuse a luglio non sono ripetute. I numeri vengono dai documenti citati
+> v1.10.0, il 12 novembre e il 15 novembre alla v1.11.0, il 2 dicembre e il
+> 23 dicembre alla v1.12.0** (stesso ENGINE 1.4: nessun segnale, peso o banda cambiato). Le voci già chiuse a luglio non sono ripetute. I numeri vengono dai documenti citati
 > accanto a ciascuno; i punteggi CATS restano **ordinali**, non probabilità
 > calibrate (WP 4.1/4.3).
 
@@ -204,6 +204,25 @@ ritiene che il vincolo le copra, quella parte si può ritirare.
     prima di qualunque punteggio. `data/ratings.csv` oggi non ha righe Low o
     Very Low, quindi servono nuove ricerche su MBFC;
   - correggere "fonti mai viste" nei documenti che lo dicono.
+
+## Aggiornamento del 23 dicembre: v1.12.0
+
+Tutto il lavoro su `main` dopo la v1.11.0 è raccolto nella sezione `[1.12.0]`
+del [`CHANGELOG.md`](../CHANGELOG.md); stesso ENGINE 1.4, nessun segnale, peso
+o banda cambiato. La pubblicazione su PyPI parte solo quando il maintainer
+crea la GitHub Release.
+
+- **Dentro la versione:** i blocchi di novembre (trasparenza degli output,
+  intervalli bootstrap, bozza del protocollo di gennaio, `blind_panel`,
+  lavori correlati), il confronto con le baseline del 2 dicembre, la
+  correzione dello script di avvio delle sessioni cloud, e i minimi delle
+  dipendenze alzati (fastapi, sqlalchemy, redis, prometheus-client,
+  pytest-asyncio).
+- **Repository:** nessuna PR aperta al 23 dicembre; la cancellazione
+  automatica dei rami dopo il merge è attiva.
+- **Ancora aperto prima del 12 gennaio:** firma e data del protocollo di
+  validazione, decisione sui requisiti proposti il 2 dicembre, ampliamento
+  della coda bassa viva (8 fonti al 30 settembre), 0 etichette umane.
 
 ## Fase 1 — breve termine (0–4 settimane): chiudere il lavoro aperto
 

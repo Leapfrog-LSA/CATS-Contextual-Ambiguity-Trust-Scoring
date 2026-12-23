@@ -63,7 +63,7 @@
 | Document | What it covers |
 |---|---|
 | [piano_sviluppo_roadmap_2026-07.md](piano_sviluppo_roadmap_2026-07.md) | Repo analysis, development plan and 15-point phased roadmap (July 2026, in Italian) |
-| [piano_sviluppo_roadmap_2026-09.md](piano_sviluppo_roadmap_2026-09.md) | Roadmap update (September 2026, in Italian): current state at v1.11.0 (updated 2 December), three phases to the January 2027 recalibration and v2.0, main risks |
+| [piano_sviluppo_roadmap_2026-09.md](piano_sviluppo_roadmap_2026-09.md) | Roadmap update (September 2026, in Italian): current state at v1.12.0 (updated 23 December), three phases to the January 2027 recalibration and v2.0, main risks |
 | [zenodo_deposit_checklist.md](zenodo_deposit_checklist.md) | Human checklist for converting the whitepaper to PDF and depositing it on Zenodo with a citable DOI |
 | [related_work.md](related_work.md) | Related work and positioning (English rendering of whitepaper v1.1 §1.4) and a "What CATS does not see" box — draft, references pending human verification |
 
