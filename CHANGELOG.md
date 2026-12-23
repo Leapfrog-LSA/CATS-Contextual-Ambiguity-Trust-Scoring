@@ -33,6 +33,13 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   completed. Documentation only: no score, band or weight changes.
 
 ### Changed
+- **January 2027 protocol: Part B recorded as adopted, rehearsal recorded**
+  (`docs/calibration.md`, `docs/piano_sviluppo_roadmap_2026-09.md`). The
+  sign-off block records the maintainer's decision of 23 December to adopt
+  Part B (comparison with timestamp rules). The two statements, the commit,
+  the name and the date stay empty for the maintainer: the section is not
+  signed. The roadmap records the rehearsal of 23 December (42 of 42 checks,
+  54 minutes on 4 CPUs without a GPU). Documentation only.
 - **January 2027 validation protocol prepared for signature**
   (`docs/calibration.md`). Every decision that belongs to the maintainer now
   has a chosen or recommended value; three matters are left to counsel, and

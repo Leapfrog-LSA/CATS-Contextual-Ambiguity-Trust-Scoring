@@ -700,9 +700,10 @@ and not validated by it.
 
 ### Part B — comparison with timestamp rules
 
-> Proposed on 2 December 2026. It is part of the protocol only if the
-> maintainer ticks "Part B adopted" in the sign-off. It adds measurements; it
-> changes no score, band or weight. Background:
+> Proposed on 2 December 2026. It is part of the protocol only if "Part B
+> adopted" is ticked in the sign-off when the maintainer signs; the maintainer
+> chose to adopt it on 23 December. It adds measurements; it changes no score,
+> band or weight. Background:
 > [`baseline_comparison_2026-12.md`](baseline_comparison_2026-12.md).
 
 **Why.** Concordance can reach 0.78, or miss it, without showing whether the
@@ -854,18 +855,26 @@ regenerated from the January run until counsel has decided:
 
 ### Sign-off
 
-*To be completed by the maintainer. Nothing below is filled in by anyone
-else.*
+*To be completed by the maintainer. The two statements, the changes, the
+commit, the name and the date are the maintainer's own: nobody else fills them
+in. The Part B line records a decision the maintainer gave on 23 December
+2026; the maintainer may still untick it before signing.*
 
 - [ ] I have read this section and confirm every value in it, including the
   four marked **[maintainer, 23 Dec]**.
 - [ ] No snapshot dated after 2026-09-30 has been scored or inspected, by me
   or on my instruction.
-- [ ] Part B adopted. *(Leave unticked to run Part A only.)*
-- Changes made before signing, if any: *TODO (maintainer)*
-- Commit of this repository at signature: *TODO (maintainer)*
+- [x] Part B adopted. **[maintainer, 23 Dec]** *(Untick to run Part A only.)*
+- Changes made before signing, if any: *TODO (maintainer) — write "none" if
+  there are none*
+- Commit of this repository at signature: *TODO (maintainer) — the full SHA
+  of the commit on `main` that the signed section is committed on top of*
 - Name and date: *TODO (maintainer) — before the candidate is fitted, and
   before 12 January 2027.*
+
+The section is signed when both statements are ticked and the last three
+lines are filled in. Until then it is not in force, whatever the Part B line
+says.
 
 ## 5. Accuracy declaration (EU AI Act Art. 15)
 

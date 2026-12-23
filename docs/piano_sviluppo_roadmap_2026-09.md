@@ -244,9 +244,19 @@ crea la GitHub Release.
   probabilmente "non raggiunto: dimensione dell'holdout"; concordanza attesa
   sotto 0,78; confronto con le regole sui timestamp "non conclusivo", perché
   le fonti inaffidabili in elenco sono 16 e la soglia minima è 20.
-- **Ancora aperto prima del 12 gennaio:** la firma del protocollo, con la
-  scelta se adottare la Parte B (confronto con le regole sui timestamp), e 0
-  etichette umane.
+- **Prova generale eseguita (23 dicembre).** `research/protocol_rehearsal.py`
+  ha eseguito l'intera sequenza del protocollo con SBERT sugli snapshot nel
+  repository (addestramento fino al 31 agosto, verifica su settembre): 42
+  controlli su 42, 54 minuti su 4 processori senza scheda grafica. Sono stati
+  letti solo conteggi e tempi; pesi e metriche di prova sono stati cancellati.
+  La prova va ripetuta sulla macchina che eseguirà la misura di gennaio.
+- **Parte B scelta dal maintainer (23 dicembre).** Il confronto con le regole
+  sui timestamp è adottato; la casella è segnata nel blocco di firma. A
+  gennaio può dare solo "non conclusivo" (16 fonti inaffidabili in elenco,
+  soglia minima 20).
+- **Ancora aperto prima del 12 gennaio:** la firma del protocollo da parte
+  del maintainer (le due dichiarazioni, il commit, nome e data), da fare prima
+  di calcolare il candidato, e 0 etichette umane.
 
 ## Fase 1 — breve termine (0–4 settimane): chiudere il lavoro aperto
 
