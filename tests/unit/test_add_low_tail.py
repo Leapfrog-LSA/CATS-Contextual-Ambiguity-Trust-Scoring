@@ -1069,3 +1069,171 @@ def test_ctrl_c_while_the_report_is_printed_says_the_rows_are_written(tmp_path, 
     monkeypatch.setattr(mod, "render", lambda *a, **kw: (_ for _ in ()).throw(KeyboardInterrupt()))
     rc, out, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
     assert rc == 0 and err == "" and "scritte per intero" in out and mod.LOCK_FILE not in out
+
+
+# ── Hardening after the last review of the lock note ─────────────────────────
+def _leftover_lock(tmp_path, capsys, content: bytes):
+    """The steps printed by the next run when a lock with ``content`` was left behind."""
+    data = _data_dir(tmp_path)
+    (data / mod.LOCK_FILE).write_bytes(content)
+    before = _snapshot(data)
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2 and _snapshot(data) == before
+    return err
+
+
+_OWN_LOCK = f"{mod.LOCK_START}2026-12-23T10:00:00+00:00; fonti che stava aggiungendo: nuova.example"
+
+
+def test_a_complete_lock_of_our_own_asks_only_to_delete_it(tmp_path, capsys):
+    err = _leftover_lock(tmp_path, capsys, (_OWN_LOCK + mod.WRITTEN_NOTE).encode())
+    assert "cancella solo" in err and "toglile" not in err
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        (_OWN_LOCK + mod.WRITTEN_NOTE + "\n").encode(),  # the note is not the last thing
+        (_OWN_LOCK + mod.WRITTEN_NOTE + " ").encode(),
+        (_OWN_LOCK + mod.WRITTEN_NOTE + "; fonti che stava aggiungendo: altra.example").encode(),
+        (_OWN_LOCK + mod.WRITTEN_NOTE[:-1]).encode(),  # cut short
+        mod.WRITTEN_NOTE.encode(),  # not begun the way the command begins it
+        b"\xef\xbb\xbf" + (_OWN_LOCK + mod.WRITTEN_NOTE).encode(),
+        b"\xff\xfe" + mod.WRITTEN_NOTE.encode(),
+        ("altro " + _OWN_LOCK + mod.WRITTEN_NOTE).encode(),
+    ],
+)
+def test_the_note_counts_only_at_the_end_of_a_lock_we_wrote(tmp_path, capsys, content):
+    err = _leftover_lock(tmp_path, capsys, content)
+    assert "toglile" in err and "cancella solo" not in err
+
+
+def test_a_symlinked_lock_is_never_trusted(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    target = tmp_path / "elsewhere.lock"
+    target.write_text(_OWN_LOCK + mod.WRITTEN_NOTE, encoding="utf-8")
+    (data / mod.LOCK_FILE).symlink_to(target)
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2 and "toglile" in err and "cancella solo" not in err
+
+
+def test_every_file_is_synced_before_the_lock_says_complete(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    seen = []
+    real = os.fsync
+
+    def recording(fd):
+        seen.append((data / mod.LOCK_FILE).read_text(encoding="utf-8"))
+        real(fd)
+
+    monkeypatch.setattr(mod.os, "fsync", recording)
+    assert _apply_main(tmp_path, data) == 0
+    assert len(seen) == 4  # the three data files and the log
+    assert not any(mod.WRITTEN_NOTE in text for text in seen)
+
+
+@pytest.mark.parametrize("name", ["EINVAL", "ENOTSUP", "ENOSYS"])
+def test_a_file_that_cannot_be_synced_is_still_written(tmp_path, capsys, monkeypatch, name):
+    import errno
+
+    data = _data_dir(tmp_path)
+
+    def unsupported(fd):
+        raise OSError(getattr(errno, name), "sync not supported")
+
+    monkeypatch.setattr(mod.os, "fsync", unsupported)
+    assert _apply_main(tmp_path, data) == 0
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+    assert not (data / mod.LOCK_FILE).exists()
+
+
+def test_a_real_sync_error_still_undoes_everything(tmp_path, capsys, monkeypatch):
+    import errno
+
+    data = _data_dir(tmp_path)
+    before = _snapshot(data)
+    calls = {"n": 0}
+
+    def failing(fd):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(mod.os, "fsync", failing)
+    assert _apply_main(tmp_path, data) == 2
+    assert _snapshot(data) == before
+
+
+def test_a_lock_replaced_by_another_run_is_neither_written_nor_removed(tmp_path, capsys, monkeypatch):
+    # Against the instructions, someone deletes the live lock and a second run creates its own.
+    data = _data_dir(tmp_path)
+    lock = data / mod.LOCK_FILE
+    other = f"{mod.LOCK_START}altra applicazione"
+    real, calls = mod._append, {"n": 0}
+
+    def swapping(path, text):
+        real(path, text)
+        calls["n"] += 1
+        if calls["n"] == 2:
+            lock.unlink()
+            lock.write_text(other, encoding="utf-8")
+
+    monkeypatch.setattr(mod, "_append", swapping)
+    rc, out = _run(tmp_path, data, _candidates(tmp_path, _row()), apply=True, capsys=capsys)
+    assert rc == 0 and "AGGIUNTA" in out
+    assert lock.read_text(encoding="utf-8") == other  # no note of ours in it, and still there
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_lock_deleted_before_the_writes_stops_the_run(tmp_path, capsys, monkeypatch):
+    data = _data_dir(tmp_path)
+    real = mod.evaluate
+
+    def deleting(*a):
+        (data / mod.LOCK_FILE).unlink()
+        return real(*a)
+
+    monkeypatch.setattr(mod, "evaluate", deleting)
+    before = {k: v for k, v in _snapshot(data).items()}
+    rc, _, err = _main_err(tmp_path, data, _candidates(tmp_path, _row()), capsys, apply=True)
+    assert rc == 2 and "tolto o sostituito" in err and "non scrivo nulla" in err
+    assert _snapshot(data) == before
+    assert (data / mod.LOCK_FILE) not in mod._held  # the descriptor is closed and forgotten
+
+
+def test_no_descriptor_is_left_open_after_a_run(tmp_path, capsys):
+    data = _data_dir(tmp_path)
+    lock = data / mod.LOCK_FILE
+    assert _apply_main(tmp_path, data) == 0 and lock not in mod._held
+    lock.write_text("x", encoding="utf-8")
+    assert _apply_main(tmp_path, data, domain="altra.example") == 2 and lock not in mod._held
+
+
+def test_output_nobody_reads_does_not_turn_a_finished_write_into_a_failure(tmp_path):
+    # `... --apply | head -0`: the report cannot be printed, but the rows are written.
+    data = _data_dir(tmp_path)
+    cand = _candidates(tmp_path, _row())
+    script = (
+        "import sys, httpx\n"
+        "import cats.calibration.add_low_tail as mod\n"
+        "from datetime import date\n"
+        f"RSS = {RSS!r}\n"
+        "def fetch(url):\n"
+        "    t = httpx.MockTransport(lambda r: httpx.Response(200, text=RSS))\n"
+        "    with httpx.Client(transport=t) as c:\n"
+        "        return mod.guarded_fetch(url, c)\n"
+        "today = date.fromisoformat(sys.argv.pop())\n"
+        "sys.exit(mod.main(sys.argv[1:], fetch=fetch, today=today))\n"
+    )
+    argv = [sys.executable, "-c", script, "--candidates", str(cand), "--data-dir", str(data), "--apply"]
+    read_end, write_end = os.pipe()
+    os.close(read_end)  # nobody will read
+    try:
+        done = subprocess.run(argv + [TODAY.isoformat()], stdout=write_end, stderr=subprocess.PIPE, timeout=120)
+    finally:
+        os.close(write_end)
+    err = done.stderr.decode("utf-8", "replace")
+    assert done.returncode == 0, err
+    assert "Traceback" not in err and "scritte per intero" in err
+    assert "nuova.example" in (data / "labels.jsonl").read_text(encoding="utf-8")
+    assert not (data / mod.LOCK_FILE).exists()

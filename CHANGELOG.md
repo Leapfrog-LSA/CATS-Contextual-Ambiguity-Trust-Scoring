@@ -107,6 +107,24 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stopped when the terminal closes. The feed-discovery docstring also says
   which characters are stripped before a link is checked. The command is not
   released yet; no score, band or weight changes, data files untouched.
+- **Low-tail intake command: hardening of the lock file**
+  (`cats/calibration/add_low_tail.py`), from the last review. None of these
+  could be reached in normal use.
+  - The command keeps its lock file open and writes its notes through it, and
+    removes the lock only if it is still the file it created. A lock deleted
+    by hand and created again by another run is never written to or removed;
+    if the lock is gone before the writes start, the command stops without
+    writing.
+  - The "write complete" note is believed only at the end of a lock the
+    command itself began, in a plain file (not a symbolic link).
+  - A file on a target that cannot be synced to disk is still written; any
+    other sync error undoes everything, as before.
+  - If nobody reads the output (`| head -0`, a full disk) once the rows are
+    written, the command says so on the error stream and ends normally
+    instead of with a traceback.
+  - Tests pin that the note counts only at the very end of the lock and that
+    each file is synced before the note is written.
+  - No score, band or weight changes; the data files are untouched.
 
 ## [1.12.0] — 2026-12-23
 
