@@ -122,6 +122,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   marks the score with `!` and a footnote. Rows from `compare_feeds` and the
   MCP `compare_sources` tool gain `evidence_sufficient`. The score and the
   band themselves are unchanged.
+- **Feed fetch: a redirect with no target no longer crashes the run**
+  (`cats/calibration/collect_rss.py`). A 3xx answer without a `Location`
+  header raised `KeyError`, which escaped feed discovery and stopped
+  `cats compare` on the first such site. It is now an ordinary fetch error,
+  so discovery tries the next address.
+  Found on 14 of 7,466 catalogue sources. No score changes.
 - **CLI: the SBERT fallback warning covers a failed model download**, not only
   a missing package.
 - **README: a high band is not proof of reliability**, with figures from a

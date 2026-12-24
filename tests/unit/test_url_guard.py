@@ -115,6 +115,26 @@ def test_redirect_loop_stops(fake_dns):
     assert len(calls) == MAX_REDIRECTS + 1
 
 
+def test_redirect_without_location_is_a_fetch_error_not_a_crash(fake_dns):
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(302)))
+    with pytest.raises(ValueError, match="fetch failed"):
+        fetch_feed("https://news.example/feed", client)
+
+
+def test_feed_discovery_goes_on_after_a_redirect_without_location(fake_dns):
+    feed = (
+        "<rss><channel><item><title>Titolo</title><pubDate>Thu, 24 Dec 2026 10:00:00 GMT</pubDate></item>"
+        "</channel></rss>"
+    )
+
+    def handler(request):
+        return httpx.Response(200, text=feed) if request.url.path == "/rss" else httpx.Response(302)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    result = score_feed("https://news.example", client=client, load_nlp=False)
+    assert result["source"]["feed_url"] == "https://news.example/rss"
+
+
 def test_oversize_body_stops_while_streaming(fake_dns):
     served = []
 
