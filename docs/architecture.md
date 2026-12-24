@@ -188,6 +188,12 @@ present, whereas before it fired unconditionally — without
 one remaining fired case is 0.750 (vs. 0.762 with it); `make tranco-download`
 is a manual step, not run automatically anywhere in this repo today.
 
+**List maintenance (December 2026).** An audit against a 7 466-source
+catalogue exempted seven real organisations from the typosquat flag by exact
+host (`KNOWN_LOOKALIKES`), and government zones and subdomains of ranked
+outlets from the ambiguous-ccTLD flag. Clone recall and the future holdout
+are unchanged (`docs/domain_provenance_maintenance_2026-12.md`).
+
 ### Response-time guardrails (risk register R3/R5)
 
 Two blocks accompany every evaluation (`/evaluate` response and `cats.lite`

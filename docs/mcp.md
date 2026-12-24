@@ -85,7 +85,8 @@ by trust score, with the same pipeline as `cats compare`. Returns `ranked`:
 compact rows with `rank`, `url`, `trust_score`, `band`, `primary_driver`
 (largest contribution), `silence_observable` (`false` when that source's
 window was too short for `silence` to fire, `true` when observable, `null` if
-unknown), raw `signals`, `messages`, `requires_human_review`, `review_reason`,
+unknown), raw `signals`, `messages`, `evidence_sufficient` (`false`: too few
+messages, do not read the score), `requires_human_review`, `review_reason`,
 `degraded_signals`, `domain_red_flag` and `coherence_backend` (its
 `fallback` is `true` when SBERT was configured but NER measured coherence, so
 the score is not comparable with an SBERT install). It also returns `errors`, the

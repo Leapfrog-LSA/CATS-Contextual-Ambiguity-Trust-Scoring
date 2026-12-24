@@ -106,6 +106,26 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and 499 passed, 4 skipped. Documentation only.
 
 ### Fixed
+- **Domain penalty: fewer false alarms on real sources**
+  (`cats/signals/domain_provenance.py`). Seven real organisations with a
+  domain close to a major brand (e.g. `voanews.com`, `libera.it`) are exempt
+  from the typosquat flag, by exact host. On `.co`, `.in`, `.me` and `.ws`,
+  government zones and subdomains of a Tranco-ranked outlet are no longer
+  flagged as unranked.
+  - Catalogue sources flagged: 37 → 13 of 7,466 with Tranco, 13 → 6 without.
+    Clones flagged and future-holdout concordance are unchanged.
+  - **Scores change only for the sources no longer flagged**, which stop
+    losing 24 to 30 points. No weight, threshold, band or coefficient changes.
+  - Details: `docs/domain_provenance_maintenance_2026-12.md`.
+- **CLI: a score based on too few messages says so on the score line.**
+  `cats score` adds `NOT USABLE` with the message count, and `cats compare`
+  marks the score with `!` and a footnote. Rows from `compare_feeds` and the
+  MCP `compare_sources` tool gain `evidence_sufficient`. The score and the
+  band themselves are unchanged.
+- **CLI: the SBERT fallback warning covers a failed model download**, not only
+  a missing package.
+- **README: a high band is not proof of reliability**, with figures from a
+  December 2026 run on a coordinated network.
 - **Low-tail intake command: an ignored hangup stays ignored**
   (`cats/calibration/add_low_tail.py`). Under `nohup` the command is no longer
   stopped when the terminal closes. The feed-discovery docstring also says

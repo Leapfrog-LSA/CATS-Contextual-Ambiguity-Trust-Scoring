@@ -448,7 +448,8 @@ def compare_feeds(
     ``silence_observable`` (False when the observed window was too short for
     ``silence`` to fire, so its 0 is missing evidence; True when it was
     observable; None when the explanation does not say), raw ``signals``,
-    ``messages``, ``requires_human_review``, ``review_reason``,
+    ``messages``, ``evidence_sufficient`` (False: too few messages, do not read
+    the score), ``requires_human_review``, ``review_reason``,
     ``degraded_signals``, ``domain_red_flag``, ``coherence_backend`` (see
     :func:`score`; ``None`` if absent). The scores are ordinal and comparable
     only within one call (see ``note``).
@@ -471,6 +472,7 @@ def compare_feeds(
                 "silence_observable": _silence_observable_flag(explanation),
                 "signals": result["signals"],
                 "messages": result["source"]["messages"],
+                "evidence_sufficient": (result.get("evidence") or {}).get("sufficient"),
                 "requires_human_review": result["requires_human_review"],
                 "review_reason": review_reason(result),
                 "degraded_signals": result.get("degraded_signals") or [],
