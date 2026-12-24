@@ -865,6 +865,21 @@ in. The Part B line records a decision the maintainer gave on 23 December
 - [ ] No snapshot dated after 2026-09-30 has been scored or inspected, by me
   or on my instruction.
 - [x] Part B adopted. **[maintainer, 23 Dec]** *(Untick to run Part A only.)*
+- **Disclosure, 24 December 2026 (before signing).** Two test runs of CATS
+  1.12.0 scored live articles, including articles dated after 2026-09-30:
+  - Run 1, on the feeds listed in the public catalogue and on the domains of
+    the disinformation watchlist: about 69 of the 103 listed sources received
+    a score, 5 of them unreliable (label below 40). Scores of catalogue and
+    watchlist sources were compared as groups.
+  - Run 2, on all 7,466 catalogue sources: about 71 of the 103 received a
+    score, none of them unreliable.
+
+  Together the runs scored about 78 of the 103 sources, matched by host or
+  feed address. The articles came from the live feeds, not from the
+  `cats-snapshots` files. The scores were not used to fit weights or to change
+  any threshold or any value in this section. PR #277, merged the same day,
+  changed the domain-provenance check; its result is identical for all 103
+  sources, with and without the Tranco table.
 - Changes made before signing, if any: *TODO (maintainer) — write "none" if
   there are none*
 - Commit of this repository at signature: *TODO (maintainer) — the full SHA
