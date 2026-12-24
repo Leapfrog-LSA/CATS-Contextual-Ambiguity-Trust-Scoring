@@ -91,6 +91,16 @@ SUSPICIOUS_TLDS = {
 # evidence for one domain.
 AMBIGUOUS_CCTLDS = {"co", "in", "me", "ws"}
 
+# Second-level zones of those same ccTLDs that a national registry reserves for
+# public bodies: an outsider cannot register a name under them, so "unranked"
+# there means "small public office", not "possible clone" (2026-12 maintenance,
+# docs/domain_provenance_maintenance_2026-12.md).
+GOVERNMENT_ZONES = ("gov.co", "gov.in", "nic.in", "gov.me", "gov.ws")
+
+# Open registration zones under those ccTLDs. Their own rank says nothing about
+# a name registered inside them, so the parent-domain lookup stops there.
+_OPEN_SECOND_LEVELS = {"ac", "co", "com", "edu", "firm", "gen", "ind", "its", "net", "nom", "org", "priv"}
+
 # Free-hosting parents whose subdomains anyone can register.
 FREE_HOSTS = ("altervista.org", "blogspot.com", "wordpress.com", "weebly.com", "wixsite.com", "blogspot.it")
 
@@ -111,6 +121,20 @@ MAJOR_BRANDS = [
     "nd-aktuell.de", "rbc.ua", "obozrevatel.com", "delfi.lt", "delfi.lv",
     "delfi.ee", "lsm.lv",
 ]  # fmt: skip
+
+# Real organisations whose own domain happens to sit within typosquat distance
+# of a MAJOR_BRANDS entry. Exact hosts only, each one found in a full audit of
+# the catalogue (2026-12 maintenance): an exemption by popularity would also
+# cover a clone that gained traffic, a named exemption cannot.
+KNOWN_LOOKALIKES = {
+    "amsa.it",  # Milan waste-collection company, vs ansa.it
+    "ania.it",  # national insurers' association, vs ansa.it
+    "kn-online.de",  # Kieler Nachrichten, vs t-online.de
+    "libera.it",  # anti-mafia association, vs libero.it
+    "liberta.it",  # Piacenza daily, vs libero.it
+    "rp-online.de",  # Rheinische Post, vs t-online.de
+    "voanews.com",  # Voice of America, vs foxnews.com
+}
 
 # Point contributions (identical to the research spike).
 _FREE_HOST_POINTS = 45.0
@@ -233,6 +257,26 @@ def _is_ranked(host: str) -> bool:
     return table is not None and host in table
 
 
+def _has_ranked_parent(host: str) -> bool:
+    """True when a parent domain of ``host`` is ranked (``en.tempo.co`` -> ``tempo.co``).
+
+    Tranco lists mostly registrable domains, so an established outlet's
+    subdomain looks unranked. The walk stops before a bare TLD, an open
+    registration zone (``co.in``) and a free host, whose rank does not vouch
+    for the names registered below them.
+    """
+    labels = host.split(".")
+    for i in range(1, len(labels) - 1):
+        parent = labels[i:]
+        if len(parent) == 2 and parent[0] in _OPEN_SECOND_LEVELS:
+            return False
+        if ".".join(parent) in FREE_HOSTS:
+            return False
+        if _is_ranked(".".join(parent)):
+            return True
+    return False
+
+
 def _levenshtein(a: str, b: str) -> int:
     """Edit distance, short-circuited when lengths differ by more than 3."""
     if abs(len(a) - len(b)) > 3:
@@ -296,7 +340,7 @@ def compute_domain_provenance(url: str) -> DomainProvenanceResult:
     # wider distance<=2 window, which the real corpus still needs (e.g.
     # "ilfattoquotidaino.it" vs "ilfattoquotidiano.it", distance 2).
     _max_typosquat_distance = 1 if len(nearest_brand) <= 7 else 2
-    typosquat = 1 <= best <= _max_typosquat_distance and host not in MAJOR_BRANDS
+    typosquat = 1 <= best <= _max_typosquat_distance and host not in MAJOR_BRANDS and host not in KNOWN_LOOKALIKES
 
     brand_on_bad_tld = False
     if on_suspicious_tld:
@@ -319,7 +363,13 @@ def compute_domain_provenance(url: str) -> DomainProvenanceResult:
 
     # See AMBIGUOUS_CCTLDS: a real national ccTLD fires only when the domain is
     # also Tranco-unranked, never on TLD alone.
-    ambiguous_cctld_unranked = tld in AMBIGUOUS_CCTLDS and _is_unranked(host)
+    # A government zone or a ranked parent domain already explains the missing rank.
+    ambiguous_cctld_unranked = (
+        tld in AMBIGUOUS_CCTLDS
+        and _is_unranked(host)
+        and not any(host == zone or host.endswith("." + zone) for zone in GOVERNMENT_ZONES)
+        and not _has_ranked_parent(host)
+    )
 
     score = 0.0
     if free_host:

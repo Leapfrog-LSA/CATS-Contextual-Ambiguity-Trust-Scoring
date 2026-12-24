@@ -516,3 +516,33 @@ def test_cli_note_text_unchanged():
     from cats.cli import _NOTE
 
     assert _NOTE == "Ordinal score, not a probability. Cross-validate key claims. See docs/architecture.md."
+
+
+def _one_message(score_value):
+    result = _scored(score_value, band="high", review=True)
+    result["evidence"].update(messages=1, sufficient=False)
+    result["source"]["messages"] = 1
+    return result
+
+
+def test_score_line_says_when_the_evidence_is_too_thin(monkeypatch, capsys):
+    monkeypatch.setattr("cats.cli.score_feed", lambda *a, **k: _one_message(100.0))
+    assert main(["score", "https://esempio.it"]) == 0
+    score_line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("Score"))
+    assert "NOT USABLE: 1 message(s), at least 3 needed" in score_line
+
+
+def test_score_line_is_unchanged_with_enough_evidence(monkeypatch, capsys):
+    monkeypatch.setattr("cats.cli.score_feed", lambda *a, **k: dict(_RESULT))
+    assert main(["score", "https://esempio.it"]) == 0
+    assert "Score      67.3   band: medium_high\n" in capsys.readouterr().out
+
+
+def test_compare_marks_sources_with_too_few_messages(monkeypatch, capsys):
+    table = {"https://thin.example": _one_message(100.0), "https://ok.example": _scored(64.7)}
+    monkeypatch.setattr("cats.lite.score_feed", _fake_score_feed(table))
+    assert main(["compare", *table]) == 0
+    out = capsys.readouterr().out
+    assert "100.00!" in out
+    assert "64.70!" not in out
+    assert "!  too few messages" in out

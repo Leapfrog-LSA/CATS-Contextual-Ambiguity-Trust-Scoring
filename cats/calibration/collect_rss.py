@@ -339,7 +339,9 @@ def _get_capped(
             on_hop(current)
         check_url(current, allow_private=allow_private)
         with client.stream("GET", current, follow_redirects=False) as resp:
-            if resp.is_redirect:
+            # Without a Location header there is nowhere to go: raise_for_status
+            # below reports the 3xx as an HTTP error.
+            if resp.has_redirect_location:
                 current = str(resp.url.join(resp.headers["location"]))
                 continue
             resp.raise_for_status()

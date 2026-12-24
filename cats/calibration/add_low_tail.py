@@ -444,13 +444,13 @@ def _fetch_problem(exc: Exception, what: str = "feed") -> str:
         return f"{what} rifiutato: indirizzo non pubblico o non http(s)"
     cause = exc.__cause__
     if isinstance(cause, httpx.HTTPStatusError):
+        if cause.response.is_redirect:  # a redirect ends as an error only when it names no target
+            return f"{what}: risposta di reindirizzamento senza indirizzo di destinazione"
         return f"{what}: risposta HTTP {cause.response.status_code}"
     if isinstance(cause, httpx.TimeoutException):
         return f"{what}: tempo scaduto"
     if isinstance(cause, httpx.HTTPError):
         return f"{what}: connessione non riuscita ({type(cause).__name__})"
-    if isinstance(exc, KeyError):
-        return f"{what}: risposta di reindirizzamento senza indirizzo di destinazione"
     if isinstance(exc, ValueError) and str(exc).startswith("feed exceeds"):
         return f"{what}: risposta troppo grande"
     if isinstance(exc, ValueError) and "redirects" in str(exc):

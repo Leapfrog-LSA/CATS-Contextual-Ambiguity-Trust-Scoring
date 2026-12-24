@@ -64,7 +64,11 @@ def _format_human(result: dict, url: Optional[str], source_type: str = "default"
     elif url:
         lines.append(f"Source     {url}")
 
-    lines.append(f"Score      {result['trust_score']}   band: {result['band']}")
+    evidence = result["evidence"]
+    score_line = f"Score      {result['trust_score']}   band: {result['band']}"
+    if not evidence["sufficient"]:
+        score_line += f"   NOT USABLE: {evidence['messages']} message(s), at least {evidence['min_messages']} needed"
+    lines.append(score_line)
 
     explanation = result.get("explanation")
     if explanation and explanation.get("primary_driver"):
@@ -85,7 +89,6 @@ def _format_human(result: dict, url: Optional[str], source_type: str = "default"
     lines.append(f"Signals    {signals_line}")
 
     language = result["language"]
-    evidence = result["evidence"]
     evidence_mark = "✓" if evidence["sufficient"] else "✗"
     lines.append(
         f"Language   {language['detected']} ({language['confidence']})"
@@ -103,7 +106,8 @@ def _format_human(result: dict, url: Optional[str], source_type: str = "default"
         lines.append(
             "Warning    COHERENCE_BACKEND=sbert is configured but coherence was measured with NER "
             "(SBERT unavailable or failed): the score is not comparable with an SBERT install. "
-            "Fix: pip install -r requirements-sbert.txt"
+            "Fix: pip install -r requirements-sbert.txt; if it is already installed, see the sbert_unavailable or "
+            "sbert_inference_failed log line for the cause (often the model download)"
         )
     if language["detected"] == "other":
         lines.append("Warning    Input does not look Italian: the default NLP stack is Italian-optimised (WP 4.1).")
@@ -206,7 +210,7 @@ def _format_compare(rows: List[dict], errors: List[dict], source_type: str = "de
             [
                 str(rank),
                 row["url"],
-                f"{row['trust_score']:.2f}",
+                f"{row['trust_score']:.2f}" + ("!" if row.get("evidence_sufficient") is False else ""),
                 row["band"],
                 cell(row["primary_driver"]) + ("*" if row.get("silence_observable") is False else ""),
                 *(cell(row["signals"].get(name)) for name in _SIGNALS),
@@ -222,6 +226,9 @@ def _format_compare(rows: List[dict], errors: List[dict], source_type: str = "de
     ]
     lines.insert(1, "  ".join("-" * w for w in widths))
 
+    if any(row.get("evidence_sufficient") is False for row in rows):
+        lines.append("")
+        lines.append("!  too few messages: the score, band and rank of this source are not usable")
     if any(row.get("silence_observable") is False for row in rows):
         lines.append("")
         lines.append(
@@ -239,7 +246,8 @@ def _format_compare(rows: List[dict], errors: List[dict], source_type: str = "de
         lines.append(
             "Warning  COHERENCE_BACKEND=sbert is configured but coherence was measured with NER "
             "(SBERT unavailable or failed): scores are not comparable with an SBERT install. "
-            "Fix: pip install -r requirements-sbert.txt"
+            "Fix: pip install -r requirements-sbert.txt; if it is already installed, see the sbert_unavailable or "
+            "sbert_inference_failed log line for the cause (often the model download)"
         )
     if errors:
         lines.append("")

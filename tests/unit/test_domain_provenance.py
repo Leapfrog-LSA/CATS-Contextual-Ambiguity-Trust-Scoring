@@ -154,6 +154,41 @@ class TestAmbiguousCcTlds:
         assert r.low_popularity_corroboration is False
         assert r.value == 40.0  # not 55.0
 
+    @pytest.mark.parametrize("host", ["coal.gov.in", "indiacode.nic.in", "sbs.gov.ws", "colcert.gov.co"])
+    def test_unranked_government_zone_is_not_flagged(self, monkeypatch, host):
+        _mock_popularity_table(monkeypatch, {})
+        assert compute_domain_provenance(f"https://www.{host}").value == 0.0
+
+    @pytest.mark.parametrize("host", ["mygov.in", "gov.in.example.co", "spiegel-gov.co"])
+    def test_government_lookalike_is_still_flagged(self, monkeypatch, host):
+        _mock_popularity_table(monkeypatch, {})
+        assert compute_domain_provenance(host).ambiguous_cctld_unranked is True
+
+    def test_subdomain_of_a_ranked_outlet_is_not_flagged(self, monkeypatch):
+        _mock_popularity_table(monkeypatch, {"tempo.co": 5000})
+        assert compute_domain_provenance("https://en.tempo.co").value == 0.0
+        assert compute_domain_provenance("https://a.b.tempo.co").value == 0.0
+
+    @pytest.mark.parametrize("zone", ["co.in", "org.co", "co.me"])
+    def test_ranked_open_zone_does_not_vouch_for_names_inside_it(self, monkeypatch, zone):
+        _mock_popularity_table(monkeypatch, {zone: 10})
+        assert compute_domain_provenance(f"clone.{zone}").ambiguous_cctld_unranked is True
+        assert compute_domain_provenance(f"www2.clone.{zone}").ambiguous_cctld_unranked is True
+
+
+class TestKnownLookalikes:
+    """2026-12 maintenance: real organisations within typosquat distance of a brand."""
+
+    @pytest.mark.parametrize("host", sorted(dp.KNOWN_LOOKALIKES))
+    def test_known_organisation_is_not_a_typosquat(self, monkeypatch, host):
+        _mock_popularity_table(monkeypatch, {})
+        assert compute_domain_provenance(f"https://www.{host}/").value == 0.0
+
+    @pytest.mark.parametrize("host", ["libera.co", "voanews.live", "amsa.ltd", "ansaa.it", "foxnevvs.com"])
+    def test_exemption_is_exact_host_only(self, monkeypatch, host):
+        _mock_popularity_table(monkeypatch, {})
+        assert compute_domain_provenance(host).value > 0
+
 
 class TestLengthTieredTyposquat:
     """A fixed distance<=2 window over-triggers on short brands (2026-09

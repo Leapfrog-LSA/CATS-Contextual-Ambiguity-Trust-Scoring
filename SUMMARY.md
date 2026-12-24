@@ -45,6 +45,7 @@
 * [English NLP stack — research spike, September 2026](docs/english_stack_spike_2026-09.md)
 * [Domain-provenance maintenance — 7 September 2026](docs/domain_provenance_maintenance_2026-09.md)
 * [Domain-provenance maintenance — October 2026](docs/domain_provenance_maintenance_2026-10.md)
+* [Domain-provenance maintenance — December 2026](docs/domain_provenance_maintenance_2026-12.md)
 
 ## Operations & security
 
