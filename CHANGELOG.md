@@ -9,6 +9,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **One-page roadmap in plain Italian** (`docs/roadmap_semplice.md`). It
+  summarises the full roadmap for non-technical readers and links to it. It
+  takes no decision: open ones stay with the maintainer or counsel.
+  Documentation only.
 - **Low-tail intake command for the spring 2027 attempt**
   (`python -m cats.calibration.add_low_tail`). It reads a hand-filled CSV of
   candidate sources (domain, MBFC rating, MBFC page URL, date read, site URL,

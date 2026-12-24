@@ -64,6 +64,7 @@
 
 | Document | What it covers |
 |---|---|
+| [roadmap_semplice.md](roadmap_semplice.md) | One-page plain-language roadmap (24 December 2026, in Italian): where CATS stands, four stages to spring 2027, who does what; summarises the full roadmap below |
 | [piano_sviluppo_roadmap_2026-07.md](piano_sviluppo_roadmap_2026-07.md) | Repo analysis, development plan and 15-point phased roadmap (July 2026, in Italian) |
 | [piano_sviluppo_roadmap_2026-09.md](piano_sviluppo_roadmap_2026-09.md) | Roadmap update (September 2026, in Italian): current state at v1.12.0 (updated 23 December), three phases to the January 2027 recalibration and v2.0, main risks |
 | [zenodo_deposit_checklist.md](zenodo_deposit_checklist.md) | Human checklist for converting the whitepaper to PDF and depositing it on Zenodo with a citable DOI |
