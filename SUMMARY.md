@@ -55,6 +55,7 @@
 
 ## Roadmap & publication
 
+* [CATS — Roadmap semplice (24 dicembre 2026)](docs/roadmap_semplice.md)
 * [CATS — Analisi della repository, piano di sviluppo e roadmap (luglio 2026)](docs/piano_sviluppo_roadmap_2026-07.md)
 * [CATS — Roadmap di sviluppo (aggiornamento settembre 2026)](docs/piano_sviluppo_roadmap_2026-09.md)
 * [Zenodo deposit checklist — CATS technical whitepaper](docs/zenodo_deposit_checklist.md)
