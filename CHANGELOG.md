@@ -10,8 +10,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - **Disclosure note in the January 2027 protocol** (`docs/calibration.md`,
-  *Sign-off*). It records that two test runs on 24 December 2026 scored live
-  articles dated after 2026-09-30, for about 78 of the 103 listed sources. No
+  *Sign-off*). It records the runs that scored live articles dated after
+  2026-09-30: two on 24 December 2026, for about 78 of the 103 listed sources,
+  and the coverage probe of 9 November 2026, whose catalogue held up to 86 of
+  them. It also lists the feed-health rounds that read live feeds. No
   protocol value changes and the section stays unsigned. Documentation only.
 - **One-page roadmap in plain Italian** (`docs/roadmap_semplice.md`). It
   summarises the full roadmap for non-technical readers and links to it. It
