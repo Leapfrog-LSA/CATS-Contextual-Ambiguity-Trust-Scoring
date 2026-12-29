@@ -865,8 +865,18 @@ in. The Part B line records a decision the maintainer gave on 23 December
 - [ ] No snapshot dated after 2026-09-30 has been scored or inspected, by me
   or on my instruction.
 - [x] Part B adopted. **[maintainer, 23 Dec]** *(Untick to run Part A only.)*
-- **Disclosure, 24 December 2026 (before signing).** Two test runs of CATS
-  1.12.0 scored live articles, including articles dated after 2026-09-30:
+- **Disclosure, completed 29 December 2026 (before signing).** Three runs
+  recorded in this repository or known from its test files scored live
+  articles, including articles dated after 2026-09-30.
+
+  *9 November 2026* ([`watchlist_probe_2026-11.md`](watchlist_probe_2026-11.md)).
+  CATS scored 852 of the 1,088 feeds in the public catalogue, with the default
+  NER backend. Up to 86 of the 103 listed sources were in that catalogue, 48
+  of them with the same feed address; none of the 86 is unreliable (label
+  below 40). The report gives aggregates only, so how many of the 86 received
+  a score is not known.
+
+  *24 December 2026*, two test runs of CATS 1.12.0 with SBERT:
   - Run 1, on the feeds listed in the public catalogue and on the domains of
     the disinformation watchlist: about 69 of the 103 listed sources received
     a score, 5 of them unreliable (label below 40). Scores of catalogue and
@@ -874,12 +884,20 @@ in. The Part B line records a decision the maintainer gave on 23 December
   - Run 2, on all 7,466 catalogue sources: about 71 of the 103 received a
     score, none of them unreliable.
 
-  Together the runs scored about 78 of the 103 sources, matched by host or
-  feed address. The articles came from the live feeds, not from the
-  `cats-snapshots` files. The scores were not used to fit weights or to change
-  any threshold or any value in this section. PR #277, merged the same day,
-  changed the domain-provenance check; its result is identical for all 103
-  sources, with and without the Tranco table.
+  Together the two December runs scored about 78 of the 103 sources. In all
+  three runs, sources are matched by host or feed address, and the articles
+  came from the live feeds, not from the `cats-snapshots` files. The December
+  scores were not used to fit weights or to change any threshold or any value
+  in this section. The weights file, the band cutoffs and the `silence`
+  threshold have not changed since the November run. PR #277, merged on 24
+  December, changed the domain-provenance check; its result is identical for
+  all 103 sources, with and without the Tranco table.
+
+  Live feeds of the listed sources were also read without a scoring run: the
+  feed-health rounds of 9 October and 7 November 2026
+  ([`feed_health_2026-07.md`](feed_health_2026-07.md)) checked their status and
+  the date of the newest item. The same log cites the command
+  `cats score corriere.it`, which also computes a score, on 21 October.
 - Changes made before signing, if any: *TODO (maintainer) — write "none" if
   there are none*
 - Commit of this repository at signature: *TODO (maintainer) — the full SHA

@@ -36,7 +36,7 @@ Vanno firmate prima di guardare i dati, altrimenti il risultato non vale.
 | Che cosa fare | Chi |
 |---|---|
 | Leggere il [protocollo](calibration.md#validation-protocol-for-the-january-2027-recalibration) e correggere ciò che non convince | Maintainer |
-| Controllare che la dichiarazione sui dati successivi al 30 settembre sia vera, tenendo conto anche della prova sul catalogo del 24 dicembre | Maintainer |
+| Controllare che la dichiarazione sui dati successivi al 30 settembre sia vera, tenendo conto anche delle prove del 9 novembre e del 24 dicembre | Maintainer |
 | Firmare: dichiarazioni, commit, nome e data | Maintainer |
 
 **Finita quando:** il blocco di firma è completo.
