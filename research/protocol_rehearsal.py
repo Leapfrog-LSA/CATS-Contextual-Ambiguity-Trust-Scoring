@@ -250,6 +250,9 @@ def child_env() -> Dict[str, str]:
     for key, value in PLACEHOLDER_ENV.items():
         env.setdefault(key, value)
     env["COHERENCE_BACKEND"] = "sbert"
+    # Output goes to files read back as UTF-8. On Windows a redirected child would
+    # otherwise use the local code page, and the fit step prints a character it lacks.
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 
@@ -524,8 +527,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     def _stop(signum: int, _frame: object) -> None:
         raise SystemExit(128 + signum)
 
-    for signum in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(signum, _stop)
+    for signal_name in ("SIGTERM", "SIGHUP"):  # SIGHUP does not exist on Windows
+        number = getattr(signal, signal_name, None)
+        if number is not None:
+            signal.signal(number, _stop)
 
     failure: Optional[str] = None
     deleted: List[Path] = []

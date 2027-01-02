@@ -116,6 +116,11 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and 499 passed, 4 skipped. Documentation only.
 
 ### Fixed
+- **The protocol rehearsal starts on Windows** (`research/protocol_rehearsal.py`).
+  It stopped before its first step, because it used a signal (`SIGHUP`) that
+  Windows does not have. The fit step would then have failed too, on a
+  character the Windows code page lacks; child output is now always UTF-8.
+  No score, weight or protocol value changes.
 - **Domain penalty: fewer false alarms on real sources**
   (`cats/signals/domain_provenance.py`). Seven real organisations with a
   domain close to a major brand (e.g. `voanews.com`, `libera.it`) are exempt
