@@ -26,6 +26,9 @@ _STATIC_WEIGHTS: Dict[str, Dict[str, float]] = {
 
 
 def _validate_weights(w: Dict[str, float]) -> Dict[str, float]:
+    # aggregate_score gives a signal with no key 0.25 while the explanation reports 0.0.
+    if set(w) != set(DEFAULT_WEIGHTS):
+        raise ValueError(f"Weights must have exactly the keys {', '.join(DEFAULT_WEIGHTS)}, got: {', '.join(w)}")
     total = sum(w.values())
     # Reject only genuinely malformed tables. A calibrated file rounds each
     # weight independently, so a valid one can sum to e.g. 1.000001 — that must

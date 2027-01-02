@@ -1,6 +1,10 @@
+from datetime import timezone
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
+
+from cats.pipeline.normalizer import is_blank
+from cats.signals.domain_provenance import extract_host
 
 
 class MessageSchema(BaseModel):
@@ -14,9 +18,22 @@ class MessageSchema(BaseModel):
         from datetime import datetime
 
         try:
-            datetime.fromisoformat(v.replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
         except ValueError:
             raise ValueError("timestamp must be ISO 8601 UTC")
+        # The normaliser converts to UTC, which overflows next to year 1 or 9999.
+        if dt.tzinfo is not None:
+            try:
+                dt.astimezone(timezone.utc)
+            except OverflowError:
+                raise ValueError("timestamp is out of range once converted to UTC")
+        return v
+
+    @field_validator("text")
+    @classmethod
+    def validate_text(cls, v: str) -> str:
+        if is_blank(v):
+            raise ValueError("text must not be blank")
         return v
 
 
@@ -24,6 +41,21 @@ class EvaluateRequest(BaseModel):
     source_id: str = Field(..., min_length=1, max_length=256)
     messages: List[MessageSchema] = Field(..., min_length=1, max_length=500)
     context: Optional[Dict[str, Any]] = None
+
+    @field_validator("context")
+    @classmethod
+    def validate_context(cls, v: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if v is None:
+            return v
+        # source_type is used as a dict key; other scalars fall back to the default group.
+        if isinstance(v.get("source_type"), (list, dict)):
+            raise ValueError("context.source_type must be a string")
+        # Same expression the route passes to the domain check.
+        try:
+            extract_host(str(v.get("url") or ""))
+        except ValueError as exc:
+            raise ValueError(f"context.url is not a valid URL: {exc}")
+        return v
 
 
 class EvaluateResponse(BaseModel):

@@ -210,7 +210,10 @@ async def resolve_contest(
 ):
     """Close a pending contest (GDPR Art. 22: the human decision on the appeal)."""
     tenant_id = get_tenant(request)
-    r = await db.execute(select(Contest).where(Contest.id == contest_id, Contest.tenant_id == tenant_id))
+    # Row lock until commit: a concurrent resolve waits, then sees the closed status.
+    r = await db.execute(
+        select(Contest).where(Contest.id == contest_id, Contest.tenant_id == tenant_id).with_for_update()
+    )
     c = r.scalars().first()
     if not c:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Contest not found")

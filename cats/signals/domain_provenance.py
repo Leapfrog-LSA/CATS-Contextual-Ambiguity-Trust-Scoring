@@ -296,7 +296,7 @@ def extract_host(url: str) -> str:
     """Lower-cased registrable host from a URL or bare domain.
 
     Tolerates a missing scheme (``bild.pics`` as well as ``https://bild.pics``),
-    strips a leading ``www.`` and any port. Returns ``""`` when no host is found.
+    strips a leading ``www.``, any trailing dot and any port. Returns ``""`` when no host is found.
     """
     u = (url or "").strip()
     if not u:
@@ -306,7 +306,8 @@ def extract_host(url: str) -> str:
     host = host.split("@")[-1].split(":")[0]  # drop userinfo and port
     if host.startswith("www."):
         host = host[4:]
-    return host
+    # after the "www." check, so that "www." still yields no host
+    return host.rstrip(".")
 
 
 def compute_domain_provenance(url: str) -> DomainProvenanceResult:

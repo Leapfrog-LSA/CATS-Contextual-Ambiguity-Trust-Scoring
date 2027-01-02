@@ -42,7 +42,7 @@ FastAPI (async, Python 3.15 in the image; >=3.11 supported)
 - Extracts named entities (PER, ORG, GPE, LOC) via spaCy `it_core_news_lg`
 - Computes Jaccard similarity between consecutive messages
 - Score = average overlap × 100
-- Optional backend: SBERT cosine similarity (`CATS_COHERENCE_BACKEND=sbert`),
+- Optional backend: SBERT cosine similarity (`COHERENCE_BACKEND=sbert`),
   falling back to NER when unavailable
 - Without the spaCy model: neutral 50 at confidence 0 (`metadata.reason:
   nlp_unavailable`), flagged degraded, forces human review
@@ -253,7 +253,7 @@ the ccTLD tradeoff paragraph in *Domain-provenance penalty* above.
 | Control | Implementation |
 |---|---|
 | API authentication | `Authorization: Bearer <key>` with dual-key rotation |
-| Rate limiting | Redis sliding-window Lua script, 30 req/min per API key; failed auth attempts limited per client IP |
+| Rate limiting | Redis sliding-window Lua script, 30 req/min per API key; failed auth attempts counted per client IP (429 over the limit; not a lockout, a correct key is still accepted) |
 | Audit storage | AES-256-GCM encrypted JSONB in PostgreSQL |
 | IP extraction | Safe `X-Forwarded-For` parsing (first IP only); the bundled nginx **overwrites** the header with the real client address, so clients cannot forge the audited IP. The header is honoured only when `TRUST_PROXY_HEADERS=true` (default off; enabled in `docker-compose.yml` behind the bundled nginx), otherwise the socket peer address is used |
 | Data retention | Nightly APScheduler job; distributed lock via Redis |

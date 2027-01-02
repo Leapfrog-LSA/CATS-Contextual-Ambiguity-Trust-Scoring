@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 import structlog
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -114,7 +115,8 @@ async def _val_err(request: Request, exc: RequestValidationError):
             "type": "about:blank",
             "title": "Validation Error",
             "status": 422,
-            "detail": exc.errors(),
+            # A validator's ValueError sits in errors()[...]["ctx"] and is not JSON serialisable.
+            "detail": jsonable_encoder(exc.errors()),
             "instance": str(request.url),
         },
     )

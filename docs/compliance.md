@@ -7,7 +7,7 @@
 | Art. 5(1)(e) | Storage limitation | 90-day audit retention; nightly APScheduler purge with distributed Redis lock |
 | Art. 13–14 | Transparency | `/v1/cats/explain/{trace_id}` returns full signal breakdown + methodology disclaimer |
 | Art. 22 | Right not to be subject to automated decision | `/v1/cats/contest/{trace_id}` endpoint; `requires_review` flag forces human oversight for scores < 40, evaluations below the evidence minimum, degraded (unmeasured) signals, or low-confidence signals with score < 50 (and stale feeds in `score_feed`) |
-| Art. 25 | Data protection by design | AES-256-GCM encrypted audit logs; no raw personal data stored in `trust_scores` |
+| Art. 25 | Data protection by design | AES-256-GCM encrypted audit logs; message text is not stored in `trust_scores`; `source_id` and the client-supplied `context` are stored in plaintext and may contain personal data |
 | Art. 32 | Security of processing | TLS 1.3 template in `deploy/nginx.conf`, not enabled by default (whether the bundled nginx enables it or the deployer provides TLS is an open maintainer decision); encrypted audit trail; non-root container; rate limiting |
 
 ## EU AI Act (2024/1689)

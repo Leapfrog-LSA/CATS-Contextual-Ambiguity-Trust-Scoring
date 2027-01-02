@@ -53,3 +53,10 @@ def test_trust_proxy_headers_default_false(monkeypatch):
 def test_trust_proxy_headers_can_be_enabled(monkeypatch):
     monkeypatch.setenv("TRUST_PROXY_HEADERS", "true")
     assert Settings(_env_file=None).trust_proxy_headers is True
+
+
+def test_compose_only_variables_in_env_file_are_ignored(tmp_path):
+    # docker-compose reads these from the same .env; Settings has no such fields.
+    env_file = tmp_path / ".env"
+    env_file.write_text("POSTGRES_PASSWORD=secret\nREDIS_PASSWORD=secret\nWEB_CONCURRENCY=2\n")
+    Settings(_env_file=env_file)  # must not raise

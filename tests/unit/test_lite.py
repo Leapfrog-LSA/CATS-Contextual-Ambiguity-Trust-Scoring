@@ -36,6 +36,22 @@ def test_score_with_weight_override():
     assert result["explanation"]["signals"][0]["weight"] in {0.7, 0.1}
 
 
+@pytest.mark.parametrize(
+    "weights",
+    [
+        {},
+        {"silence": 1.0},
+        {"coherence": 0.3, "volatility": 0.25, "silence": 0.25, "gamming": 0.2},
+        {"coherence": 0.3, "volatility": 0.25, "silence": 0.25, "gaming": 0.2, "extra": 0.0},
+        {"metric": "spearman", "weights": {}},  # shape of a whole calibrated-weights file
+        ["coherence", "volatility", "silence", "gaming"],
+    ],
+)
+def test_score_rejects_weight_override_without_exactly_the_signal_keys(weights):
+    with pytest.raises(ValueError, match="exactly the keys coherence, volatility, silence, gaming"):
+        score(_MESSAGES, weights=weights, load_nlp=False)
+
+
 def test_score_rejects_empty_messages():
     with pytest.raises(ValueError):
         score([], load_nlp=False)
@@ -230,6 +246,45 @@ def test_score_feed_unreachable_host_raises_fetch_error():
     with _client_for(handler) as client:
         with pytest.raises(FeedFetchError):
             score_feed("https://example.com/", client=client, load_nlp=False)
+
+
+@pytest.mark.parametrize("href", ["http://[oops", "http://a.example:abc/f"])
+@pytest.mark.parametrize(
+    "page_path,markup",
+    [
+        ("/", '<link rel="alternate" type="application/rss+xml" href="{}">'),  # advertised feed
+        ("/rss/", '<a href="{}.xml">Feed</a>'),  # feed index page
+    ],
+)
+def test_score_feed_skips_a_malformed_link(page_path, markup, href):
+    good = '<a href="/home.xml">Home</a>'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == page_path:
+            return httpx.Response(200, text=markup.format(href) + good)
+        if request.url.path == "/home.xml" and page_path == "/rss/":
+            return httpx.Response(200, text=_FIVE_ITEMS)
+        if request.url.path == "/feed" and page_path == "/":
+            return httpx.Response(200, text=_FIVE_ITEMS)
+        return httpx.Response(404, text="not found")
+
+    with _client_for(handler) as client:
+        result = score_feed("https://example.com/", client=client, load_nlp=False, allow_private=True)
+
+    assert result["source"]["messages"] == 5
+
+
+def test_compare_feeds_invalid_url_fails_alone():
+    from cats.lite import compare_feeds
+
+    with _client_for(lambda request: httpx.Response(200, text=_FIVE_ITEMS)) as client:
+        out = compare_feeds(
+            ["http://a.example:abc/f", "https://b.example/rss"], client=client, load_nlp=False, allow_private=True
+        )
+
+    assert [r["url"] for r in out["ranked"]] == ["https://b.example/rss"]
+    assert [e["url"] for e in out["errors"]] == ["http://a.example:abc/f"]
+    assert out["errors"][0]["error"].startswith("could not reach")
 
 
 def test_score_feed_max_messages_keeps_latest():

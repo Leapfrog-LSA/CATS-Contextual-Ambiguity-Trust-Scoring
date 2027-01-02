@@ -9,10 +9,10 @@ per tenant and reads (`/explain`, `/contest`, `/review`, `/stats`) only return
 that tenant's data — a trace from another tenant returns `404`.
 
 **API keys:** every configured key (`CATS_API_KEY`, `CATS_API_KEY_PREV`, each
-`CATS_API_KEYS` entry) must be at least 32 characters. With
+`CATS_API_KEYS` entry) must be at least 32 characters, ASCII only. With
 `ENVIRONMENT=production`, the default, the API refuses to start otherwise and
 names the offending variable, never the key. Other environments only log
-`api_key_weak`. Generate a key with
+`api_key_weak` (too short) or `api_key_non_ascii`. Generate a key with
 `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
 **Rotating the main key** without downtime:
@@ -53,11 +53,11 @@ Compute the trust score for a source.
 |---|---|---|---|
 | `source_id` | string | ✅ | 1–256 chars |
 | `messages` | array | ✅ | 1–500 messages |
-| `messages[].timestamp` | string | ✅ | ISO 8601 (`Z` or offset); anything else is a `422` |
-| `messages[].text` | string | ✅ | 1–10 000 chars |
+| `messages[].timestamp` | string | ✅ | ISO 8601; a value without offset (or a bare date) is accepted and read as UTC. An unparseable value, or one out of range once converted to UTC (next to year 1 or 9999), is a `422` |
+| `messages[].text` | string | ✅ | 1–10 000 chars; text made only of whitespace, invisible format (Unicode `Cf`, e.g. U+200B) or control (`Cc`) characters is a `422` |
 | `messages[].metadata` | object | ❌ | Free-form |
-| `context.source_type` | string | ❌ | `social` or `news`; affects weights |
-| `context.url` | string | ❌ | Source URL; enables the [domain-provenance penalty](architecture.md#domain-provenance-penalty-engine-14) and adds a `domain_provenance` entry to `signals` when the URL was assessed |
+| `context.source_type` | string | ❌ | `social` or `news`; affects weights. An array or object is a `422` |
+| `context.url` | string | ❌ | Source URL; enables the [domain-provenance penalty](architecture.md#domain-provenance-penalty-engine-14) and adds a `domain_provenance` entry to `signals` when the URL was assessed. A URL that cannot be parsed (e.g. `http://[abc`) is a `422` |
 
 Size, rate and error behaviour for every endpoint: [Limits and errors](#limits-and-errors).
 
@@ -342,8 +342,10 @@ layer (`cats/core/security.py`) and the bundled proxy (`deploy/nginx.conf`).
 | Request body | 2 MB | nginx `client_max_body_size` | `413` |
 | `source_id` | 1–256 chars | schema | `422` |
 | `messages` per evaluation | 1–500 | schema | `422` |
-| `messages[].text` | 1–10 000 chars | schema | `422` |
-| `messages[].timestamp` | ISO 8601 | schema | `422` |
+| `messages[].text` | 1–10 000 chars, not only whitespace or invisible characters | schema | `422` |
+| `messages[].timestamp` | ISO 8601, in range once converted to UTC | schema | `422` |
+| `context.source_type` | not an array or object | schema | `422` |
+| `context.url` | parseable URL | schema | `422` |
 | `items` per `/batch` | 1–50 | schema | `422` |
 | Contest `reason` | 10–2000 chars | schema | `422` |
 | Resolve `response` | 10–4000 chars | schema | `422` |
@@ -362,6 +364,14 @@ large request queued behind others on the same worker can still exceed it.
 |---|---|---|
 | nginx | 30 requests/min, burst 10 | client IP |
 | app (Redis sliding window) | `REDIS_RATE_LIMIT_MAX` requests per `REDIS_RATE_LIMIT_WINDOW_SECONDS` (default 30 per 60 s) | API key (hashed); failed authentications separately by client IP |
+
+The app's failed-authentication limit does not stop key guessing. Over the
+limit, an invalid key gets `429` instead of `401`, but every key is still
+verified: a correct one is accepted even from an IP that is over that limit.
+The app does not block the IP, because that would also lock out legitimate
+clients behind the same proxy or shared network. Requests with no Bearer
+credentials are not counted. Against guessing, rely on long random keys;
+nginx's per-IP limit also slows a single address.
 
 **Status codes**
 

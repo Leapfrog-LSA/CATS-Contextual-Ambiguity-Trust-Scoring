@@ -17,6 +17,20 @@ class TestMessageSchema:
         with pytest.raises(ValidationError):
             MessageSchema(timestamp="2026-01-01T08:00:00Z", text="")
 
+    @pytest.mark.parametrize("text", ["   ", "\t\r\n", "\u00a0\u3000"])
+    def test_blank_text_rejected(self, text):
+        with pytest.raises(ValidationError):
+            MessageSchema(timestamp="2026-01-01T08:00:00Z", text=text)
+
+    @pytest.mark.parametrize("text", ["\u200b", "\u200d\u2060", "\ufeff", "\u00ad", " \u200b\t\u00a0\ufeff "])
+    def test_invisible_only_text_rejected(self, text):
+        with pytest.raises(ValidationError):
+            MessageSchema(timestamp="2026-01-01T08:00:00Z", text=text)
+
+    def test_text_with_invisible_characters_unchanged(self):
+        text = " \U0001f468\u200d\U0001f469 \u0645\u06cc\u200c\u0631\u0648\u0645 "
+        assert MessageSchema(timestamp="2026-01-01T08:00:00Z", text=text).text == text
+
 
 class TestEvaluateRequest:
     def test_valid_request(self):

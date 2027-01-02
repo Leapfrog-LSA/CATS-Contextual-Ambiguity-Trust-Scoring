@@ -94,6 +94,26 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   completed. Documentation only: no score, band or weight changes.
 
 ### Changed
+- **Now refused: input that was accepted before.** Check callers and
+  configuration before upgrading.
+  - **Blank or invisible text.** A message made only of whitespace, invisible
+    format characters (e.g. U+200B, U+FEFF) or control characters is a `422` in
+    the REST API. The library skips it, so it no longer counts as evidence, and
+    an input made only of such messages raises `ValueError` instead of getting a
+    score. Invisible characters inside visible text are kept.
+  - **Timestamps out of range once converted to UTC** (next to year 1 or 9999):
+    `422` in the API, where they gave a `500`; skipped by the library, which
+    raised `OverflowError`, and by the feed collector.
+  - **Malformed `context.source_type` and `context.url`.** An array or object as
+    `source_type`, or a `url` that cannot be parsed, is a `422` (was a `500`).
+  - **Weights without exactly the four signal names.** `score(weights=...)`
+    raises `ValueError` and `cats score` / `cats compare --weights` exit with
+    code 2. A `CATS_WEIGHTS_FILE` with such a group is ignored as a whole, with a
+    `calibrated_weights_invalid` warning, and the static weights are used. Before,
+    missing or misspelled names were accepted and a score was produced.
+  - **Non-ASCII API keys in production.** With `ENVIRONMENT=production`, the
+    default, the API does not start if a configured key has a non-ASCII
+    character. Other environments log `api_key_non_ascii`.
 - **January 2027 protocol: Part B recorded as adopted, rehearsal recorded**
   (`docs/calibration.md`, `docs/piano_sviluppo_roadmap_2026-09.md`). The
   sign-off block records the maintainer's decision of 23 December to adopt
@@ -194,6 +214,42 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - Tests pin that the note counts only at the very end of the lock and that
     each file is synced before the note is written.
   - No score, band or weight changes; the data files are untouched.
+- **API: an invalid request body answers `422`, not `500`.** An unparseable
+  timestamp, or any other value refused by a custom check, crashed the
+  validation error handler.
+- **Settings: a `.env` with variables only `docker-compose` reads** (e.g.
+  `POSTGRES_PASSWORD`) no longer stops the settings from loading.
+- **Feeds: invalid URLs and malformed links no longer abort a run.** One bad URL
+  in `compare_feeds` is reported in `errors` and the others are still scored; a
+  malformed link on a page is skipped.
+- **Feeds: the declared encoding is honoured** (HTTP charset, else byte-order
+  mark, else XML declaration, else UTF-8), also on the `curl` fallback. Feeds
+  that declared it only in the file, or were read through `curl`, could come out
+  with damaged characters; their scores can now differ.
+- **Domain penalty: a trailing dot no longer hides a clone.** `bild.pics.` is
+  now assessed like `bild.pics`, so such a URL can score lower than before.
+- **API: two simultaneous resolutions of one contest** can no longer both
+  succeed; the row is locked and the second one gets `409`.
+- **Documentation corrected against the code.** The README says the calibrated
+  weights are not loaded by default; the command examples in
+  `docs/calibration.md` can be copied as written; the compliance and EU AI Act
+  pages no longer overstate TLS, human review or the protection of stored data
+  (`source_id` and `context` are stored in plaintext). The failed-login limit is
+  described as it works: it answers `429` but does not stop key guessing, so use
+  long random keys. Its behaviour is unchanged.
+
+### Security
+- **Feed fetch: internal addresses reachable through look-alike host names**
+  (`cats/core/url_guard.py`). The address check could resolve a different name
+  from the one then requested (e.g. with `ß`), letting a URL through to a
+  non-public address. The check now uses the name that is requested, and
+  percent-encoded host names are refused with `UnsafeURLError`.
+- **`curl` fallback:** `.curlrc` is ignored (it could turn on unchecked
+  redirects), `{}` and `[]` in a URL are no longer expanded, and `curl` receives
+  the same ASCII host name that was checked.
+- **Non-ASCII API keys in requests.** A bearer token with a non-ASCII character
+  caused a `500` and was not counted by the failed-login limit. It is now an
+  ordinary failed attempt (`401`, or `429` over the limit).
 
 ## [1.12.0] — 2026-12-23
 

@@ -451,6 +451,8 @@ def _fetch_problem(exc: Exception, what: str = "feed") -> str:
         return f"{what}: tempo scaduto"
     if isinstance(cause, httpx.HTTPError):
         return f"{what}: connessione non riuscita ({type(cause).__name__})"
+    if isinstance(cause, httpx.InvalidURL):
+        return f"{what}: errore (InvalidURL)"
     if isinstance(exc, ValueError) and str(exc).startswith("feed exceeds"):
         return f"{what}: risposta troppo grande"
     if isinstance(exc, ValueError) and "redirects" in str(exc):

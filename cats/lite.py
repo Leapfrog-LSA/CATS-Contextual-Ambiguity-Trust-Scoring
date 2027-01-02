@@ -34,6 +34,7 @@ RSS/Atom feed (with autodiscovery) and calls ``score`` for you.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Dict, List, Optional, Tuple
@@ -72,7 +73,7 @@ from cats.scoring.engine import (  # noqa: E402
     requires_human_review,
 )
 from cats.scoring.explainer import generate_explanation  # noqa: E402
-from cats.scoring.weights import get_dynamic_weights  # noqa: E402
+from cats.scoring.weights import DEFAULT_WEIGHTS, get_dynamic_weights  # noqa: E402
 from cats.signals import coherence  # noqa: E402
 from cats.signals.coherence import compute_coherence  # noqa: E402
 from cats.signals.domain_provenance import compute_domain_provenance, popularity_table_status  # noqa: E402
@@ -157,7 +158,10 @@ def _discover_index_links(html_text: str) -> List[str]:
     """Feed-looking ``<a href>`` targets of a feed index page, in page order, de-duplicated."""
     links = []
     for href in _parse_links(html_text).anchor_links:
-        path = urlparse(href).path.lower().rstrip("/")
+        try:
+            path = urlparse(href).path.lower().rstrip("/")
+        except ValueError:  # e.g. an unclosed IPv6 bracket: skip this link only
+            continue
         last_segment = path.rsplit("/", 1)[-1]
         if path.endswith(_FEED_LINK_SUFFIXES) or last_segment in _FEED_LINK_SEGMENTS:
             links.append(href)
@@ -193,12 +197,12 @@ def _reachable(exc: ValueError) -> bool:
 
     An HTTP status error (404, 500, …) or an oversize-body rejection means we
     got a real response; only a transport-level failure (DNS, connect,
-    timeout) means the host itself was unreachable.
+    timeout) or an invalid URL, never requested, means it did not answer.
     """
     cause = exc.__cause__
     if cause is None or isinstance(cause, httpx.HTTPStatusError):
         return True
-    return not isinstance(cause, httpx.HTTPError)
+    return not isinstance(cause, (httpx.HTTPError, httpx.InvalidURL))
 
 
 def _resolve_feed(
@@ -265,7 +269,10 @@ def _resolve_feed(
 
     if html_body:
         for link in _discover_feed_links(html_body):
-            candidate = urljoin(url, link)
+            try:
+                candidate = urljoin(url, link)
+            except ValueError:  # malformed href: skip this link only
+                continue
             messages = _attempt(candidate)
             if messages and _fresh(candidate, messages, "html_link"):
                 return candidate, messages, "html_link"
@@ -510,6 +517,15 @@ def init_nlp(model_name: Optional[str] = None) -> bool:
         return False
 
 
+def check_weight_keys(weights: object) -> None:
+    """Raise ``ValueError`` unless ``weights`` maps exactly the four signal names."""
+    if not isinstance(weights, Mapping) or set(weights) != set(DEFAULT_WEIGHTS):
+        got = ", ".join(map(str, weights)) if isinstance(weights, Mapping) else type(weights).__name__
+        raise ValueError(
+            f"weights must be a mapping with exactly the keys {', '.join(DEFAULT_WEIGHTS)}; got: {got or 'no keys'}"
+        )
+
+
 def score(
     messages: List[dict],
     source_type: str = "default",
@@ -523,6 +539,8 @@ def score(
     ``messages``: list of ``{"timestamp": ISO-8601, "text": str}`` dicts.
     ``weights``: optional signal-name -> weight override; defaults to the
     static/calibrated table for ``source_type`` (``CATS_WEIGHTS_FILE`` honoured).
+    An override must have exactly the four signal names as keys, else
+    ``ValueError``.
     ``url``: optional source URL/domain. When given, the domain-provenance
     penalty is applied (impersonation/clone red-flags only lower the score).
 
@@ -545,6 +563,8 @@ def score(
     (``version``, ``None`` when absent) — reporting only: it never changes the
     score, the band or ``requires_human_review``.
     """
+    if weights is not None:
+        check_weight_keys(weights)
     if load_nlp:
         init_nlp()
     msgs = normalize_messages(messages)

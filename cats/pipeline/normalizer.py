@@ -1,3 +1,4 @@
+import unicodedata
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -6,6 +7,15 @@ import structlog
 from cats.signals.types import Message
 
 logger = structlog.get_logger()
+
+
+def is_blank(text: str) -> bool:
+    """True when ``text`` holds only whitespace, format (Cf) or control (Cc) characters.
+
+    ``str.strip()`` keeps invisible characters such as U+200B or U+FEFF. This only
+    classifies the text: joiners inside a visible message are left untouched.
+    """
+    return all(c.isspace() or unicodedata.category(c) in ("Cf", "Cc") for c in text)
 
 
 def _parse_utc(ts: str) -> Optional[datetime]:
@@ -18,11 +28,12 @@ def _parse_utc(ts: str) -> Optional[datetime]:
     """
     try:
         dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except ValueError:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        # Overflows next to year 1 or 9999.
+        return dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
 
 
 def normalize_messages(raw: List[dict]) -> List[Message]:
@@ -39,7 +50,7 @@ def normalize_messages(raw: List[dict]) -> List[Message]:
             skipped += 1
             continue
         ts, text = m.get("timestamp"), m.get("text")
-        if not isinstance(ts, str) or not isinstance(text, str) or not ts or not text:
+        if not isinstance(ts, str) or not isinstance(text, str) or not ts or is_blank(text):
             skipped += 1
             continue
         dt = _parse_utc(ts)
