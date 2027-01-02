@@ -1,5 +1,4 @@
 import json
-import os
 import signal
 import subprocess
 from datetime import date
@@ -27,6 +26,12 @@ from research.protocol_rehearsal import (
     workdir_problem,
     write_jsonl,
 )
+
+
+def _stop_handlers():
+    """Current handlers of the stop signals this platform has (no SIGHUP on Windows)."""
+    numbers = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)]
+    return {number: signal.getsignal(number) for number in numbers}
 
 
 def _row(sid, n_messages=5, coherence=0.5):
@@ -170,6 +175,31 @@ def test_main_refuses_a_workdir_inside_the_repository():
     assert not (pr.ROOT / "rehearsal_out").exists()
 
 
+def test_child_output_is_utf8_whatever_the_local_code_page(tmp_path, monkeypatch):
+    # A redirected child on Windows uses the local code page, which lacks the delta the fit step prints.
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    run = Rehearsal(tmp_path)
+    step = run_step(run, "s", [pr.sys.executable, "-c", "print(chr(0x394))"])
+    assert step.returncode == 0
+    assert step.log.read_text(encoding="utf-8").splitlines()[-1] == "\u0394"
+
+
+def test_main_runs_where_sighup_does_not_exist(tmp_path, monkeypatch, capsys):
+    previous = _stop_handlers()
+    monkeypatch.delattr(signal, "SIGHUP", raising=False)  # as on Windows
+    monkeypatch.setattr(pr.subprocess, "run", lambda argv, **kwargs: subprocess.CompletedProcess(argv, 1))
+    snapshot = tmp_path / "labelled_sources_2026-09-30.jsonl"
+    write_jsonl([{"source_id": "a"}], snapshot)
+    try:
+        code = main(["--workdir", str(tmp_path / "work"), "--snapshots", str(snapshot), "--source-list", str(snapshot)])
+        assert signal.getsignal(signal.SIGTERM) is not previous[signal.SIGTERM]
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    assert code == 1
+    assert "SBERT model could not be loaded" in capsys.readouterr().err
+
+
 def test_main_stops_and_cleans_up_when_sbert_does_not_load(tmp_path, monkeypatch, capsys):
     # The preflight child exits 1; nothing else may run, and no metric file may be left behind.
     calls = []
@@ -212,11 +242,11 @@ def test_a_stop_signal_still_deletes_metric_files(tmp_path, monkeypatch):
         # The preflight "succeeds", leaves a metric and weights file behind, then the run is stopped.
         (tmp_path / "work" / "08_x.metrics.txt").write_text("0.99", encoding="utf-8")
         (tmp_path / "work" / "rehearsal.weights.json").write_text("{}", encoding="utf-8")
-        os.kill(os.getpid(), signal.SIGTERM)
+        signal.raise_signal(signal.SIGTERM)  # os.kill would end the whole process on Windows
         return subprocess.CompletedProcess(argv, 0)
 
     monkeypatch.setattr(pr.subprocess, "run", fake_run)
-    previous = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
+    previous = _stop_handlers()
     snapshot = tmp_path / "labelled_sources_2026-09-30.jsonl"
     write_jsonl([{"source_id": "a"}], snapshot)
     try:
@@ -269,7 +299,7 @@ def test_main_runs_the_whole_sequence_in_order(tmp_path, monkeypatch, capsys):
         return subprocess.CompletedProcess(argv, 0)
 
     monkeypatch.setattr(pr.subprocess, "run", fake_run)
-    previous = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
+    previous = _stop_handlers()
     snapshot = tmp_path / "labelled_sources_2026-09-30.jsonl"
     write_jsonl([{"source_id": "a", "label": 85.0}], snapshot)
     workdir = tmp_path / "work"
