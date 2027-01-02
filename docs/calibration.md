@@ -802,6 +802,62 @@ afterwards. They are not results.
 The value of the January run is therefore a clean measurement on new
 messages and a rehearsed procedure for spring, not a passed criterion.
 
+### Versions and code freeze
+
+> Added on 2 January 2027, before signing, at the maintainer's request. Two
+> rules; they change no threshold, criterion or verdict.
+
+**Rule 1 — one environment, written down.** Every step, from the training
+build to Part B, runs on one computer in one Python environment. Nothing is
+installed, upgraded or removed there between the first step and the last.
+Written into the run record before the candidate is fitted:
+
+- operating system, processor type, the device SBERT runs on (processor or
+  graphics card, with its model) and the output of `python -VV`;
+- the full output of `python -m pip freeze`, which also lists the installed
+  spaCy models;
+- the SBERT model: its name, the commit of its files in the local Hugging
+  Face cache (`refs/main` in the model's folder) and the sha256 of its weights
+  file. The name alone is not a version: the code loads the latest one
+  published. After the download every step runs with `HF_HUB_OFFLINE=1`, so
+  that the files cannot change between two builds;
+- every setting of `cats/core/config.py` that differs from its default, from
+  the environment or a `.env` file, without keys, tokens or passwords.
+
+The rehearsal (step 1 below) uses the same computer and environment. Its
+versions are recorded too, and any difference from the run is listed.
+
+**Rule 2 — the computation does not change between signature and report.**
+
+- **The run uses one commit:** the first commit on `main` that contains the
+  completed sign-off, called *the signed commit*. The paths listed below must
+  be identical in it and in the commit written in the sign-off. Every step
+  runs from a new clone at that commit, whatever is merged into `main` later.
+  Before the training merge, `data/snapshots/` must hold exactly the 67
+  committed `.jsonl` files: Git does not report extra ones.
+- **These paths also stay unchanged on `main`** until the report is
+  committed: `cats/pipeline/`, `cats/signals/`, `cats/scoring/`,
+  `cats/core/config.py`, `cats/core/url_guard.py`,
+  `data/calibrated_weights.json`, `data/snapshots/`,
+  `research/baseline_comparison.py` and, in `cats/calibration/`,
+  `__init__.py`, `__main__.py`, `build_dataset.py`, `calibrate.py`,
+  `collect_rss.py`, `dataset.py`, `evaluate.py`, `fetch_snapshots.py`, `ga.py`,
+  `merge_snapshots.py`, `objective.py` and `split.py`. Just before the
+  report is committed, run `git fetch origin` and then `git diff --stat
+  <signed commit> origin/main -- <these paths>`. It must print nothing, apart
+  from a security fix recorded as an exception; its output goes into the run
+  record.
+- **Everything else may go on,** including the low-tail work for spring. The
+  sources it adds are not scored in January: if they appear in the downloaded
+  snapshots, the filter on the 103 ids removes them.
+- **Exceptions.** An urgent security fix to one of these paths may be merged;
+  the run stays on the signed commit. If a step cannot run without a fix, the
+  fix is made and only the steps it affects are repeated. Once the holdout
+  files have been downloaded, the candidate is not fitted again. Once the
+  first holdout metric has been seen, a fix may not touch the datasets or a
+  metric already seen either. Each exception is recorded as a deviation, with
+  its diff and its reason.
+
 ### Order of operations
 
 1. Rehearse the commands with SBERT on the committed snapshots, on a
@@ -815,9 +871,9 @@ messages and a rehearsed procedure for spring, not a passed criterion.
    and every metric file are deleted at the end. It keeps no run record (no
    sha256) and cannot run the January protocol itself. It stops at once if the
    SBERT model does not load.
-2. Sign this section (below).
-3. Build the training set on the full window, fit the candidate, record its
-   sha256.
+2. Sign this section (below). From here on rule 2 applies.
+3. Record the versions (rule 1). Build the training set on the full window,
+   fit the candidate, record its sha256.
 4. Only then fetch `cats-snapshots` at one commit; record the commit and the
    sha256 of every file used.
 5. Build the holdout and the context dataset; check the SBERT and
@@ -841,6 +897,7 @@ regenerated from the January run until counsel has decided:
 
 ### To record with the run
 
+- The versions listed in rule 1 and the `git diff` output of rule 2.
 - This repository's full commit SHA, with a clean working tree; the sha256 of
   `research/baseline_comparison.py` and `cats/calibration/evaluate.py` at
   that commit.

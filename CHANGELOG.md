@@ -9,6 +9,12 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Two rules in the January 2027 protocol** (`docs/calibration.md`, *Versions
+  and code freeze*). The versions of the software and of the SBERT model are
+  recorded before the candidate is fitted, and the scoring and measurement
+  code does not change between the signature and the report. No threshold,
+  criterion or verdict changes and the section stays unsigned. Documentation
+  only.
 - **Comparison of the analysts' Excel sheets**
   (`python -m cats.calibration.analyst_sheets`). It reads one sheet per
   analyst and writes a report in plain Italian: agreement between analysts
