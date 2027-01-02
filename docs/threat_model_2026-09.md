@@ -58,7 +58,7 @@ The boundaries that matter:
 | Constant-time API-key comparison (`hmac.compare_digest`) | `cats/core/security.py` `verify_api_key`, `resolve_tenant` |
 | Tenant bound server-side to the key, never client-supplied | `resolve_tenant` |
 | Every read filtered by `tenant_id` (`/explain`, `/contest`, `/contest/{id}/resolve`, `/review`, `/stats`) | `cats/api/routes/evaluate.py` |
-| Failed authentications rate-limited per client IP; valid keys per hashed key (Redis sliding window) | `APIKeyBearer`, `rate_limit_id` |
+| Valid keys rate-limited per hashed key; failed authentications get `429` over a per-client-IP limit, which does not block guessing (Redis sliding window) | `APIKeyBearer`, `rate_limit_id` |
 | nginx: 30 req/min/IP (burst 10), 2 MB body cap, `X-Forwarded-For` overwritten (not appended), `nosniff` / `DENY` / `no-referrer` headers | `deploy/nginx.conf` |
 | `/metrics` not served by the public proxy | `deploy/nginx.conf` (#163) |
 | Schema limits on every input (500 messages, 10 000 chars, 50 batch items, ISO timestamps) | `cats/api/schemas.py` |
@@ -217,6 +217,11 @@ secrets with one rotation slot (`CATS_API_KEY_PREV`).
 >
 > The rotation procedure is in `docs/api.md`. Not done: an entropy check (a long
 > but guessable key passes) and automatic rotation.
+>
+> **Correction (2 Jan 2027):** the per-IP failed-auth limiter is not a barrier
+> against guessing, contrary to the text above. It turns `401` into `429`, but
+> the key is still verified and a correct one is accepted. In the app, key
+> strength is the protection; nginx's per-IP limit only slows one address.
 
 ### T8 — OpenAPI docs and health details are public by default — **L**
 

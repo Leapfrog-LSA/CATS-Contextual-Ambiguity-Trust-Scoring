@@ -14,6 +14,7 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ.setdefault("AUDIT_ENCRYPTION_KEY", "dGVzdGtleXRlc3RrZXl0ZXN0a2V5dGVzdGtleTAwMzI=")
 
 import pytest  # noqa: E402
+import structlog  # noqa: E402
 
 import cats.scoring.weights as weights  # noqa: E402
 from cats.core.config import settings  # noqa: E402
@@ -103,6 +104,23 @@ def test_missing_file_falls_back_to_static(tmp_path, weights_file):
 def test_invalid_file_falls_back_to_static(tmp_path, weights_file, payload):
     weights_file(_write(tmp_path, payload))
     assert weights._calibrated_table() == {}
+    assert weights.get_dynamic_weights({"source_type": "news"}) == weights._STATIC_WEIGHTS["news"]
+
+
+@pytest.mark.parametrize(
+    "group",
+    [
+        {"silence": 1.0},  # missing signals
+        {"coherence": 0.3, "volatility": 0.25, "silence": 0.25, "gamming": 0.2},  # misspelled
+        {"coherence": 0.3, "volatility": 0.25, "silence": 0.25, "gaming": 0.2, "extra": 0.0},
+    ],
+)
+def test_group_without_exactly_the_signal_keys_falls_back_to_static(tmp_path, weights_file, group):
+    # These sum to 1.0, so the sum check alone accepted them.
+    weights_file(_write(tmp_path, {"weights": {"default": DEFAULT, "news": group}}))
+    with structlog.testing.capture_logs() as logs:
+        assert weights._calibrated_table() == {}
+    assert [entry["event"] for entry in logs] == ["calibrated_weights_invalid"]
     assert weights.get_dynamic_weights({"source_type": "news"}) == weights._STATIC_WEIGHTS["news"]
 
 

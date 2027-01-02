@@ -92,9 +92,9 @@ class TestRateLimitKeying:
 
 
 class TestFailedAuthRateLimit:
-    """Invalid API-key attempts must be rate-limited per client IP — the
-    per-key limiter only runs after successful verification, so failures
-    would otherwise allow unlimited brute-force guesses."""
+    """Invalid API-key attempts are counted per client IP and get 429 over the
+    limit. It is not a lockout: a correct key is still accepted (see
+    APIKeyBearer)."""
 
     def _request(self, token="wrong-key", ip="9.9.9.9"):
         from unittest.mock import Mock
@@ -144,6 +144,43 @@ class TestFailedAuthRateLimit:
         with pytest.raises(HTTPException) as exc:
             await security.APIKeyBearer()(self._request())
         assert exc.value.status_code == 429
+
+
+class TestNonAsciiApiKey:
+    """hmac.compare_digest raises TypeError on non-ASCII str: such a key must be
+    an ordinary failed attempt, not a 500 that skips the failed-auth limiter."""
+
+    @pytest.fixture(autouse=True)
+    def _keys(self, monkeypatch):
+        monkeypatch.setattr(settings, "cats_api_key", "real-key")
+        monkeypatch.setattr(settings, "cats_api_key_prev", "old-key")
+        monkeypatch.setattr(settings, "api_keys", "keyA:tenantA")
+        monkeypatch.setattr(settings, "trust_proxy_headers", False)
+
+    def test_rejected_without_error(self):
+        assert verify_api_key("\xe9") is False
+        assert resolve_tenant("\xe9") == "default"
+
+    @pytest.mark.parametrize("scheme", ["Bearer", "bearer"])
+    @pytest.mark.parametrize("allowed, expected", [(True, 401), (False, 429)])
+    async def test_counts_as_failed_attempt(self, monkeypatch, scheme, allowed, expected):
+        from fastapi import HTTPException, Request
+
+        buckets = []
+
+        async def fake_limit(client_id):
+            buckets.append(client_id)
+            return allowed
+
+        monkeypatch.setattr(security, "check_rate_limit", fake_limit)
+        # A real Request, so the raw header bytes are decoded as in production.
+        headers = [(b"authorization", scheme.encode() + b" \xe9")]
+        request = Request({"type": "http", "headers": headers, "client": ("9.9.9.9", 1234)})
+
+        with pytest.raises(HTTPException) as exc:
+            await security.APIKeyBearer()(request)
+        assert exc.value.status_code == expected
+        assert buckets == ["authfail:9.9.9.9"]
 
 
 class TestNginxForwardedForNotAppended:
@@ -224,3 +261,20 @@ class TestApiKeyStrength:
         self._keys(monkeypatch, "test-key", env="test")
         security.check_api_key_strength()  # does not raise
         assert warnings == [("api_key_weak", {"keys": ["CATS_API_KEY"], "min_length": 32, "env": "test"})]
+
+    def test_production_refuses_non_ascii_keys(self, monkeypatch):
+        secret = "è" + self.STRONG
+        self._keys(monkeypatch, secret, prev=secret, api_keys=f"{secret}:acme,{self.STRONG}:big")
+        with pytest.raises(RuntimeError) as exc:
+            check_api_key_strength()
+        message = str(exc.value)
+        assert "CATS_API_KEY, CATS_API_KEY_PREV, CATS_API_KEYS (tenant acme) with non-ASCII" in message
+        assert secret not in message
+        assert "è" not in message
+
+    def test_other_environments_only_warn_on_non_ascii_keys(self, monkeypatch):
+        warnings = []
+        monkeypatch.setattr(security.logger, "warning", lambda event, **kw: warnings.append((event, kw)))
+        self._keys(monkeypatch, self.STRONG, api_keys=f"è{self.STRONG}:acme", env="test")
+        security.check_api_key_strength()  # does not raise
+        assert warnings == [("api_key_non_ascii", {"keys": ["CATS_API_KEYS (tenant acme)"], "env": "test"})]

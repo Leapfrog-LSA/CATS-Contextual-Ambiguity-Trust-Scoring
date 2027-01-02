@@ -777,6 +777,7 @@ def test_redirect_without_location_and_invalid_url_are_per_row_skips(tmp_path, c
     assert len(blocks) == 3
     assert "SALTATA" in blocks[0] and "reindirizzamento senza indirizzo" in blocks[0]
     assert all("feed non scaricabile" in b for b in blocks[1:])
+    assert all("errore (InvalidURL)" in b for b in blocks[1:])
 
 
 def test_unexpected_error_on_one_row_does_not_stop_the_others(tmp_path, capsys, monkeypatch):

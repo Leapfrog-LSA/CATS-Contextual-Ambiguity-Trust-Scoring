@@ -221,3 +221,86 @@ def test_curl_fallback_refuses_redirect_to_internal_address(fake_dns, monkeypatc
         with pytest.raises(ValueError, match="403"):
             fetch_feed("https://news.example/rss.xml", client)
     assert len(calls) == 1  # the metadata URL was never requested
+
+
+def test_curl_fallback_takes_the_url_literally(fake_dns, monkeypatch):
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return _Proc(stdout=_RSS.encode())
+
+    monkeypatch.setattr("cats.calibration.collect_rss.shutil.which", lambda name: "/usr/bin/curl")
+    monkeypatch.setattr("cats.calibration.collect_rss.subprocess.run", run)
+    with _waf_client() as client:
+        fetch_feed("https://news.example/rss.xml", client)
+    assert calls[0][1] == "-q"  # no .curlrc; curl honours it only as the first argument
+    assert "--globoff" in calls[0]  # no {} or [] expansion after check_url
+
+
+# getaddrinfo maps "ß" to "ss" (IDNA 2003), httpx requests "xn--fa-hia" (IDNA 2008).
+@pytest.fixture
+def idna_dns(monkeypatch):
+    dns = {
+        "news.example": ["93.184.216.34"],
+        "faß.example": ["93.184.216.34"],  # what getaddrinfo looks up: fass.example
+        "xn--fa-hia.example": ["127.0.0.1"],
+        "perché.example": ["93.184.216.34"],
+        "xn--perch-fsa.example": ["93.184.216.34"],
+    }
+    monkeypatch.setattr(url_guard, "_resolve_host", lambda host: dns[host])
+
+
+@pytest.mark.parametrize("url", ["http://faß.example/feed", "http://FAẞ.example/feed"])
+def test_the_name_httpx_requests_is_the_one_checked(idna_dns, url):
+    requested = []
+    transport = httpx.MockTransport(lambda r: requested.append(r) or httpx.Response(200, text=_RSS))
+    with httpx.Client(transport=transport) as client:
+        with pytest.raises(UnsafeURLError):
+            fetch_feed(url, client)
+    assert requested == []
+
+
+def test_international_domain_is_still_fetched(idna_dns):
+    requested = []
+    transport = httpx.MockTransport(lambda r: requested.append(r.url.raw_host) or httpx.Response(200, text=_RSS))
+    with httpx.Client(transport=transport) as client:
+        assert "<rss>" in fetch_feed("https://perché.example/feed", client)
+    assert requested == [b"xn--perch-fsa.example"]
+
+
+def test_curl_fallback_refuses_redirect_to_the_idna_2008_internal_name(idna_dns, monkeypatch):
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        return _Proc(stderr="302 http://faß.example/feed".encode())
+
+    monkeypatch.setattr("cats.calibration.collect_rss.shutil.which", lambda name: "/usr/bin/curl")
+    monkeypatch.setattr("cats.calibration.collect_rss.subprocess.run", run)
+    with _waf_client() as client:
+        with pytest.raises(ValueError, match="403"):
+            fetch_feed("https://news.example/rss.xml", client)
+    assert len(calls) == 1
+
+
+def test_curl_fallback_is_given_the_encoded_name(idna_dns, monkeypatch):
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if len(calls) == 1:
+            return _Proc(stderr="302 http://perché.example/feed".encode())
+        return _Proc(stdout=_RSS.encode())
+
+    monkeypatch.setattr("cats.calibration.collect_rss.shutil.which", lambda name: "/usr/bin/curl")
+    monkeypatch.setattr("cats.calibration.collect_rss.subprocess.run", run)
+    with _waf_client() as client:
+        assert "<rss>" in fetch_feed("https://news.example/rss.xml", client)
+    assert calls[1][-1] == "http://xn--perch-fsa.example/feed"  # curl does no IDNA mapping of its own
+
+
+def test_percent_encoded_host_is_refused(fake_dns):
+    # httpx requests it as written, curl decodes it into another name
+    with pytest.raises(UnsafeURLError):
+        check_url("http://fa%C3%9F.example/feed")

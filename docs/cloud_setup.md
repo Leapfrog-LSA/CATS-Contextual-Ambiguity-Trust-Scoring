@@ -74,7 +74,7 @@ python -m textblob.download_corpora || true
 # python -c "from transformers import pipeline; pipeline('sentiment-analysis', model='neuraly/bert-base-italian-cased-sentiment')" || true
 ```
 
-> The optional editable extras are `[sbert]`, `[bert]` and `[mcp]` — there is **no**
+> The optional editable extras are `[sbert]`, `[bert]`, `[mcp]` and `[sheets]` — there is **no**
 > `[dev]` extra. Dev/test tools live in `requirements-dev.txt`, so install with
 > `pip install -e . -r requirements-dev.txt`, not `pip install -e ".[dev]"`.
 
@@ -94,9 +94,10 @@ still collects, `tests/unit/` still passes, and any single unit module runs on
 its own. `setdefault` also means an
 exported variable *overrides* the test's, which is where the damage comes from:
 a `DATABASE_URL` without the `+asyncpg` driver (plain `postgresql://…`) sends
-SQLAlchemy looking for the synchronous `psycopg2`, which this project does not
-depend on, and collection dies on a `ModuleNotFoundError` that looks like a
-missing dependency rather than a bad URL.
+SQLAlchemy looking for `psycopg` (psycopg 3, its default since 2.1), which this
+project does not depend on, and collection dies on a `ModuleNotFoundError` that
+looks like a missing dependency rather than a bad URL. The integration tests do
+not even fail: they are skipped as `Integration deps not available`.
 
 ```
 ENVIRONMENT=test

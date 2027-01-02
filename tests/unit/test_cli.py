@@ -299,6 +299,27 @@ def test_score_bad_weights_file_exit_code_2(argv, capsys):
     assert "error" in captured.err
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [["score", "https://esempio.it"], ["compare", "https://a.example", "https://b.example"]],
+)
+@pytest.mark.parametrize("content", ['{"silence": 1.0}', '{"weights": {}}', "{}", "null"])
+def test_wrong_weight_keys_exit_code_2_before_fetching(monkeypatch, tmp_path, capsys, argv, content):
+    def _no_fetch(*a, **k):
+        raise AssertionError("must not fetch with invalid weights")
+
+    monkeypatch.setattr("cats.cli.score_feed", _no_fetch)
+    monkeypatch.setattr("cats.lite.score_feed", _no_fetch)
+    weights_file = tmp_path / "weights.json"
+    weights_file.write_text(content)
+
+    assert main([*argv, "--weights", str(weights_file)]) == 2
+
+    captured = capsys.readouterr()
+    assert "exactly the keys coherence, volatility, silence, gaming" in captured.err
+    assert captured.out == ""
+
+
 def _scoring_that_logs(*args, **kwargs):
     """Stand-in for `score_feed` that logs on the way, as the real one does."""
     structlog.get_logger("cats.test").info("feed_fetched", messages=48)

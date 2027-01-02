@@ -52,7 +52,8 @@ DFRLab/DOJ 2024 — forensic attribution) and the Italian *bufale* network plus
 known fake-news factories (BUTAC/Bufalopedia, Repubblica). Columns include the
 impersonated outlet, attribution, evidence level and a `cats_flag`
 (`disinformation_clone | fake_news_site | fake_news_portal | satire_recognizable
-| suspect_source`).
+| suspect_source`, plus `suspected` on a single row, `rbk.today`, whose
+attribution is weak; it is not in `labels.jsonl`).
 
 Used to widen the ordinal spread of `labels.jsonl`: domains flagged
 `fake_news_site | disinformation_clone | fake_news_portal` whose RSS feed is

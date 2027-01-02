@@ -52,7 +52,8 @@ therefore narrower than for a deep-learning system, and concentrates on:
 
 > TODO: examine and document possible biases:
 - **Language bias** — Italian-tuned NLP underperforms on other languages.
-- **Source-type bias** — social vs news vs default thresholds.
+- **Source-type bias** — social vs news vs default weights (the silence
+  threshold is currently 96 h for every type).
 - **Label bias** — external ratings (NewsGuard/MBFC) carry their own
   editorial/geographic bias; annotator bias.
 - **Leakage** — the label must **not** be derived from the same signals being
@@ -73,18 +74,19 @@ Record detection method and mitigation for each.
 - **Provenance:** TODO — list each data source (catalogues, external rating
   feeds, annotation batches) with licence/terms.
 - **Processing operations:** messages → 4 signals (`compute_*`) → label →
-  JSONL; see the planned `build_dataset` helper (not in scope of this PR).
-- **Personal data:** CATS stores **no raw personal data** in `trust_scores`;
-  audit logs are AES-256-GCM encrypted (GDPR Art. 25/32). OSINT messages may
-  nonetheless contain personal data — TODO: confirm lawful basis and
+  JSONL; see `cats/calibration/build_dataset.py`.
+- **Personal data:** message text is not stored in `trust_scores`; `source_id`
+  and the client-supplied `context` are stored in plaintext and may contain
+  personal data. Audit logs are AES-256-GCM encrypted (GDPR Art. 25/32). OSINT
+  messages may also contain personal data — TODO: confirm lawful basis and
   minimisation for any retained message text; Art. 10(5) special-category
   handling only if strictly necessary for bias monitoring and with safeguards.
 
 ## 6. Third-party NLP model provenance
 
 > TODO: document the models CATS depends on and their training data at a
-> high level: spaCy `it_core_news_lg`, TextBlob, optional `dbmdz`/BERT Italian
-> sentiment, Sentence-BERT. Note licences and that their training data is not
+> high level: spaCy `it_core_news_lg`, TextBlob, optional
+> `neuraly/bert-base-italian-cased-sentiment`, Sentence-BERT. Note licences and that their training data is not
 > controlled by the CATS provider (a documented dependency risk).
 
 ## 7. Maintenance

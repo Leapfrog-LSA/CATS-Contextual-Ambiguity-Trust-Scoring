@@ -5,7 +5,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env")
+    # extra="ignore": .env also holds variables only docker-compose reads (POSTGRES_PASSWORD, …).
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     cats_api_key: str
     cats_api_key_prev: Optional[str] = None

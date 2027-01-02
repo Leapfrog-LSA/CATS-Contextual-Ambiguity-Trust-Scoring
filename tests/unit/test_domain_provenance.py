@@ -22,6 +22,21 @@ class TestExtractHost:
         assert extract_host("") == ""
         assert extract_host("   ") == ""
 
+    @pytest.mark.parametrize("url", ["bild.pics.", "bild.pics..", "https://www.bild.pics./x", "bild.pics.:443"])
+    def test_strips_trailing_dot(self, url):
+        assert extract_host(url) == "bild.pics"
+
+    @pytest.mark.parametrize("url", [".", "...", "https://./", "www.", "www.."])
+    def test_dots_only_yields_no_host(self, url):
+        r = compute_domain_provenance(url)
+        assert r.confidence == 0.0
+        assert r.metadata == {"reason": "no_domain"}
+
+    @pytest.mark.parametrize("host", ["bild.pics", "ansa.it", "thewire.in", "x.blogspot.com"])
+    def test_trailing_dot_does_not_change_the_result(self, monkeypatch, host):
+        _mock_popularity_table(monkeypatch, {"ansa.it": 1, "thewire.in": 2})
+        assert compute_domain_provenance(f"https://{host}./") == compute_domain_provenance(f"https://{host}/")
+
 
 class TestCloneDomains:
     def test_brand_on_suspicious_tld_flagged(self):

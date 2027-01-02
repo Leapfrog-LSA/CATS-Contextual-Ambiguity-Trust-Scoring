@@ -20,6 +20,7 @@ from cats.lite import (
     FeedFetchError,
     FeedNotFoundError,
     UnsafeURLError,
+    check_weight_keys,
     compare_feeds,
     review_reason,
     score,
@@ -44,7 +45,9 @@ def _load_messages(path: str) -> List[dict]:
 
 def _load_weights(path: str) -> dict:
     with open(path, "r", encoding="utf-8") as fh:
-        return json.load(fh)
+        weights = json.load(fh)
+    check_weight_keys(weights)
+    return weights
 
 
 def _review_reason(result: dict) -> str:
@@ -135,6 +138,9 @@ def _run_score(args: argparse.Namespace) -> int:
             weights = _load_weights(args.weights)
         except (OSError, json.JSONDecodeError) as exc:
             print(f"error: could not read --weights file: {exc}", file=sys.stderr)
+            return 2
+        except ValueError as exc:
+            print(f"error: invalid --weights file: {exc}", file=sys.stderr)
             return 2
 
     # Everything the library writes to stdout while scoring goes to stderr
@@ -279,6 +285,9 @@ def _run_compare(args: argparse.Namespace) -> int:
             weights = _load_weights(args.weights)
         except (OSError, json.JSONDecodeError) as exc:
             print(f"error: could not read --weights file: {exc}", file=sys.stderr)
+            return 2
+        except ValueError as exc:
+            print(f"error: invalid --weights file: {exc}", file=sys.stderr)
             return 2
 
     # Library output goes to stderr, as in `cats score`, so stdout stays clean.

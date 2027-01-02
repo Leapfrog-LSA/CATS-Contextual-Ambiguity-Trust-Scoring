@@ -8,10 +8,11 @@ Thank you for your interest in contributing!
 git clone https://github.com/Leapfrog-LSA/CATS-Contextual-Ambiguity-Trust-Scoring.git
 cd CATS-Contextual-Ambiguity-Trust-Scoring
 cp .env.example .env          # edit as needed; set ENVIRONMENT=development to run the API
-                              # with the placeholder key (production needs a 32+ char key)
+                              # with the placeholder API key (production needs a 32+ char key);
+                              # also set AUDIT_ENCRYPTION_KEY (`make generate-key`)
 make dev-install              # install deps + pre-commit hooks
 make nlp-download             # download spaCy model
-make docker-up                # start Postgres + Redis (creates only the `cats` database)
+docker compose up -d postgres redis   # Postgres + Redis only (creates only the `cats` database)
 docker compose exec postgres createdb -U cats cats_test   # test DB the integration tests use
 make db-migrate               # run migrations
 make test                     # all tests (`make test-unit` needs no database)

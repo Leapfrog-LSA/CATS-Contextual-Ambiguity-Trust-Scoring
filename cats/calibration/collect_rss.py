@@ -71,6 +71,7 @@ Then::
 from __future__ import annotations
 
 import argparse
+import codecs
 import hashlib
 import json
 import re
@@ -107,6 +108,9 @@ _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 _EMAIL_RE = re.compile(r"\S+@\S+")
 _PAREN_NAME_RE = re.compile(r"\(([^()]+)\)")
+_XML_ENCODING_RE = re.compile(rb"<\?xml\s[^>]*?\bencoding\s*=\s*[\"']([A-Za-z][\w.-]*)[\"']")
+# BOM -> codec; both codecs strip the BOM while decoding.
+_BOMS = ((codecs.BOM_UTF8, "utf-8-sig"), (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
 
 MAX_AUTHORS = 10
 MAX_CATEGORIES = 20
@@ -135,7 +139,11 @@ def parse_timestamp(raw: str) -> Optional[str]:
             return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    try:
+        dt = dt.astimezone(timezone.utc)
+    except OverflowError:  # year 1 or 9999 pushed out of range by its offset
+        return None
+    return dt.isoformat().replace("+00:00", "Z")
 
 
 def _localname(tag: str) -> str:
@@ -256,6 +264,26 @@ def parse_feed(xml_text: str) -> List[dict]:
 
 
 # ── Fetching ────────────────────────────────────────────────────────────────
+def _decode_body(body: bytes, header_charset: Optional[str]) -> str:
+    """Decode a feed: HTTP charset, else BOM, else XML prolog, else utf-8.
+
+    A declared encoding Python cannot decode with is skipped, never an error.
+    """
+    bom = next((codec for mark, codec in _BOMS if body.startswith(mark)), None)
+    match = _XML_ENCODING_RE.match(body)
+    prolog = match.group(1).decode("ascii") if match else None
+    # A prolog readable as ASCII bytes cannot really be UTF-16 or UTF-32.
+    if prolog and prolog.lower().startswith(("utf-16", "utf_16", "utf16", "utf-32", "utf_32", "utf32")):
+        prolog = None
+    for encoding in (header_charset, bom, prolog):
+        if encoding:
+            try:
+                return body.decode(encoding, errors="replace")
+            except (LookupError, ValueError):  # unknown name, or not a text encoding
+                continue
+    return body.decode("utf-8", errors="replace")
+
+
 def _fetch_via_curl(
     url: str, client: httpx.Client, max_bytes: int, allow_private: bool = False, on_hop: Optional[HopCheck] = None
 ) -> Optional[str]:
@@ -277,9 +305,13 @@ def _fetch_via_curl(
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         try:
+            # ASCII host, as httpx sends it: curl must not apply its own IDNA mapping.
+            current = str(httpx.URL(current))
             if on_hop is not None:
                 on_hop(current)
             check_url(current, allow_private=allow_private)
+        except httpx.InvalidURL:
+            return None
         except UnsafeURLError as exc:
             logger.warning("collect_rss_curl_redirect_refused", url=current, reason=str(exc))
             return None
@@ -292,6 +324,8 @@ def _fetch_via_curl(
                 # target go to stderr so they never mix with the body.
                 [
                     curl,
+                    "-q",  # ignore .curlrc (it can turn on -L); only honoured as the first argument
+                    "--globoff",  # no {} or [] expansion: request exactly the URL that was checked
                     "-s",
                     "--fail",
                     "--proto",
@@ -303,7 +337,7 @@ def _fetch_via_curl(
                     "--max-time",
                     str(int(timeout_s)),
                     "-w",
-                    "%{stderr}%{http_code} %{redirect_url}",
+                    "%{stderr}%{http_code} %{redirect_url}\n%{content_type}",
                     current,
                 ],
                 capture_output=True,
@@ -313,13 +347,16 @@ def _fetch_via_curl(
             return None
         if proc.returncode != 0:
             return None
-        status, _, location = proc.stderr.decode("utf-8", errors="replace").strip().partition(" ")
+        written, _, content_type = proc.stderr.partition(b"\n")
+        status, _, location = written.decode("utf-8", errors="replace").strip().partition(" ")
         if status.startswith("3") and location:
             current = location
             continue
         if not proc.stdout or len(proc.stdout) > max_bytes:
             return None
-        return proc.stdout.decode("utf-8", errors="replace")
+        # Let httpx parse the charset, as it does for its own responses.
+        headers = {b"content-type": content_type.strip()}
+        return _decode_body(proc.stdout, httpx.Response(200, headers=headers).charset_encoding)
     return None
 
 
@@ -352,9 +389,7 @@ def _get_capped(
                 if total > max_bytes:
                     raise ValueError(f"feed exceeds {max_bytes} bytes")
                 chunks.append(chunk)
-            # Same decoding as httpx's ``Response.text``: header charset, else
-            # the client's default (utf-8), undecodable bytes replaced.
-            return b"".join(chunks).decode(resp.encoding or "utf-8", errors="replace")
+            return _decode_body(b"".join(chunks), resp.charset_encoding)
     raise ValueError(f"fetch failed: more than {MAX_REDIRECTS} redirects from {url}")
 
 
@@ -369,7 +404,7 @@ def fetch_feed(
 
     Raises :class:`~cats.core.url_guard.UnsafeURLError` (a ``ValueError``) if
     the URL or any redirect hop targets a non-public address, and
-    ``ValueError`` on an HTTP error, an oversize body or too many redirects.
+    ``ValueError`` on an invalid URL, an HTTP error, an oversize body or too many redirects.
     ``allow_private=True`` lifts the address check for deliberate local use.
     ``on_hop``, if given, is called with the URL and with each redirect target
     before its host is resolved or requested; it refuses one by raising ``UnsafeURLError``.
@@ -386,7 +421,7 @@ def fetch_feed(
                 logger.info("collect_rss_curl_fallback_used", url=url)
                 return fallback
         raise ValueError(f"fetch failed: {exc}") from exc
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:  # InvalidURL is not an HTTPError
         raise ValueError(f"fetch failed: {exc}") from exc
 
 

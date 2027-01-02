@@ -1,8 +1,19 @@
+import codecs
 import json
+import subprocess
 
+import httpx
 import pytest
 
-from cats.calibration.collect_rss import attach_messages, author_id, main, parse_feed, parse_timestamp, strip_html
+from cats.calibration.collect_rss import (
+    attach_messages,
+    author_id,
+    fetch_feed,
+    main,
+    parse_feed,
+    parse_timestamp,
+    strip_html,
+)
 
 RSS2 = """<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel>
@@ -58,6 +69,20 @@ def test_parse_timestamp_rfc822_and_iso_normalise_to_utc():
     assert parse_timestamp("2026-06-02T11:00:00Z") == "2026-06-02T11:00:00Z"
     assert parse_timestamp("not a date") is None
     assert parse_timestamp("") is None
+
+
+@pytest.mark.parametrize("raw", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:00:00-05:00"])
+def test_parse_timestamp_out_of_range_in_utc_is_none(raw):
+    assert parse_timestamp(raw) is None
+    xml = ATOM.replace("2026-06-01T10:00:00Z", raw)
+    assert [m["timestamp"] for m in parse_feed(xml)] == ["2026-06-02T09:00:00Z"]  # that entry is dropped
+
+
+@pytest.mark.parametrize("url", ["http://a.example:abc/f", "http://a\x01b/"])
+def test_fetch_feed_reports_an_invalid_url_as_value_error(url):
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))) as client:
+        with pytest.raises(ValueError, match="fetch failed"):
+            fetch_feed(url, client, allow_private=True)
 
 
 def test_parse_timestamp_naive_dates_assume_utc():
@@ -298,6 +323,53 @@ def test_main_end_to_end_with_mocked_transport(tmp_path, monkeypatch, capsys):
     assert {r["source_id"] for r in records} == {"a", "b"}
     assert all("messages" in r and "label" in r for r in records)
     assert "Wrote 2 labelled source(s)" in capsys.readouterr().out
+
+
+_ACCENTED = "La città è già pronta perché"
+
+
+def _encoded_feed(codec, declared=None, bom=b""):
+    prolog = f'<?xml version="1.0" encoding="{declared}"?>' if declared else ""
+    item = f"<item><title>{_ACCENTED}</title><pubDate>Mon, 01 Sep 2026 08:00:00 GMT</pubDate></item>"
+    return bom + f"{prolog}<rss><channel>{item}</channel></rss>".encode(codec)
+
+
+_ENCODING_CASES = [
+    # (body, Content-Type header)
+    (_encoded_feed("latin-1", "ISO-8859-1"), "text/xml"),  # prolog only
+    (_encoded_feed("latin-1", "utf-8"), "text/xml; charset=ISO-8859-1"),  # header beats prolog
+    (_encoded_feed("utf-8", "ISO-8859-1", codecs.BOM_UTF8), "text/xml"),  # BOM beats prolog
+    (_encoded_feed("utf-16-le", "UTF-16", codecs.BOM_UTF16_LE), "text/xml"),
+    (_encoded_feed("utf-8", "no-such-codec"), "text/xml"),  # unknown names never fail the feed
+    (_encoded_feed("utf-8", "base64"), "text/xml"),  # a codec, but not a text encoding
+    (_encoded_feed("latin-1", "ISO-8859-1"), "text/xml; charset=no-such-codec"),
+    (_encoded_feed("utf-8", "UTF-16"), "text/xml"),  # impossible claim: the prolog is ASCII bytes
+    (_encoded_feed("utf-8"), "text/xml"),
+]
+
+
+@pytest.mark.parametrize("body,content_type", _ENCODING_CASES)
+def test_fetch_feed_decodes_with_the_declared_encoding(body, content_type):
+    def handler(request):
+        return httpx.Response(200, content=body, headers={"content-type": content_type})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        text = fetch_feed("https://news.example/feed", client, allow_private=True)
+    assert parse_feed(text)[0]["text"] == _ACCENTED
+
+
+@pytest.mark.parametrize("body,content_type", _ENCODING_CASES)
+def test_curl_fallback_decodes_with_the_declared_encoding(monkeypatch, body, content_type):
+    def run(cmd, **kwargs):
+        # what curl writes for the -w format: status and redirect target, then Content-Type
+        assert cmd[cmd.index("-w") + 1] == "%{stderr}%{http_code} %{redirect_url}\n%{content_type}"
+        return subprocess.CompletedProcess(cmd, 0, stdout=body, stderr=f"200 \r\n{content_type}".encode())
+
+    monkeypatch.setattr("cats.calibration.collect_rss.shutil.which", lambda name: "/usr/bin/curl")
+    monkeypatch.setattr("cats.calibration.collect_rss.subprocess.run", run)
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(403))) as client:
+        text = fetch_feed("https://news.example/feed", client, allow_private=True)
+    assert parse_feed(text)[0]["text"] == _ACCENTED
 
 
 def test_main_errors_on_missing_or_empty_labels(tmp_path):

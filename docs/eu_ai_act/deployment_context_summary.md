@@ -12,9 +12,15 @@
 
 Two deployment surfaces, same signal code (`CLAUDE.md`):
 
-- **`cats.lite` — a library call.** No network, no auth, no persistence:
+- **`cats.lite` — a library call.** No auth, no persistence:
   `from cats.lite import score; score(messages, source_type=...)` returns a
-  score in-process (`README.md` §"Try it in 5 lines"). Nothing in the library
+  score in-process (`README.md` §"Try it in 30 seconds"). With the default
+  backends (spaCy NER, TextBlob) `score` makes no network calls; the optional
+  `sbert`/`bert` backends may contact the Hugging Face Hub to fetch or check
+  their models (`cats/signals/coherence.py`, `cats/signals/sentiment.py`).
+  `score_feed` and `compare_feeds` do use the network: they request the source
+  URL and, during feed discovery, other pages and feeds it leads to
+  (`cats/lite.py`, `cats/calibration/collect_rss.py`). Nothing in the library
   API records *who* called it or *why* — that context lives entirely outside
   CATS, in whatever code imports it.
 - **The FastAPI service — a multi-tenant HTTP API.** Endpoints (all behind
@@ -49,14 +55,17 @@ not decisive" characterisation — `classification.md` §Art. 6(3) already
 flags this as the derogation to assess; these are the concrete mechanics it
 would turn on:
 
-- Scores are **ordinal**, not calibrated probabilities, and the API/response
-  disclaimer says so on every call (WP 4.3, `docs/compliance.md`).
-- `requires_human_review` (`cats/scoring/engine.py:98-110`) forces a
+- Scores are **ordinal**, not calibrated probabilities (WP 4.3,
+  `docs/compliance.md`). `/explain`, `cats.lite` explanations, the CLI and the
+  MCP tools carry a disclaimer or note saying so; `/evaluate` and `/batch`
+  responses do not.
+- `requires_human_review` (`cats/scoring/engine.py:138-152`) forces a
   human-oversight flag when: band is `low`/`very_low`, evidence is
-  insufficient, or confidence is low **and** score < 50. It does not force
-  review on `medium`/`high` bands with good evidence — i.e. the design
-  assumes low/uncertain scores need a human, not that a human reviews every
-  score.
+  insufficient, a signal was not measured, or confidence is low **and**
+  score < 50 (`cats.lite.score_feed` also sets it for a stale feed). It does
+  not force review on `medium`/`high` bands with good evidence, all signals
+  measured and a live feed — i.e. the design assumes low/uncertain scores need
+  a human, not that a human reviews every score.
 - `/contest` + `/contest/{id}/resolve` implement an explicit human-decides
   appeal path (GDPR Art. 22), and `/review` lets a caller flag a trace for
   human attention independent of the band logic.

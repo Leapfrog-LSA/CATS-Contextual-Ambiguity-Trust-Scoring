@@ -13,13 +13,17 @@ Residual risk: the address is resolved here and again by the HTTP client, so a
 DNS-rebinding host that answers differently between the two lookups is not
 stopped. Closing that gap needs connection-level IP pinning.
 
-Standard library only, so the collector keeps running with a minimal install.
+The name checked is the one ``httpx`` requests (IDNA 2008): ``getaddrinfo``
+alone would read ``faß.example`` as ``fass.example`` (IDNA 2003), another
+domain. Needs nothing beyond ``httpx``, which the collector already uses.
 """
 
 import ipaddress
 import socket
 from typing import List
 from urllib.parse import urlsplit
+
+import httpx
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 
@@ -59,8 +63,12 @@ def check_url(url: str, *, allow_private: bool = False) -> None:
     if allow_private:
         return
     try:
+        host = httpx.URL(url).raw_host.decode("ascii")
+        # httpx keeps "%xx" in a host name, curl decodes it (an IPv6 zone id also has "%").
+        if "%" in host and ":" not in host:
+            raise UnsafeURLError(f"refused {url!r}: percent-encoded host name")
         addresses = _resolve_host(host)
-    except (socket.gaierror, UnicodeError):
+    except (httpx.InvalidURL, socket.gaierror, UnicodeError):  # httpx will not request an invalid URL either
         return
     blocked = [a for a in addresses if not _is_public(a)]
     if blocked:

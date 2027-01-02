@@ -1,7 +1,7 @@
 import hashlib
 import hmac
 from datetime import datetime, timezone
-from typing import Awaitable, List, Optional, cast
+from typing import Awaitable, List, Optional, Tuple, cast
 
 import redis.asyncio as aioredis
 import structlog
@@ -94,13 +94,23 @@ def verify_api_key(api_key: str) -> bool:
     if settings.cats_api_key_prev:
         candidates.append(settings.cats_api_key_prev)
     candidates.extend(_key_tenant_map().keys())
-    return any(hmac.compare_digest(api_key, c) for c in candidates)
+    # Bytes, not str: compare_digest raises TypeError on non-ASCII strings.
+    return any(hmac.compare_digest(api_key.encode(), c.encode()) for c in candidates)
 
 
-# Threat model T7: a short key leaves the per-IP failed-auth limiter as the only
-# barrier against guessing. 32 characters is what `secrets.token_urlsafe(24)`
+# Threat model T7: the app does not stop key guessing (see APIKeyBearer), so the
+# key's own strength is what protects it. 32 characters is what `secrets.token_urlsafe(24)`
 # produces; the documented generator (`token_urlsafe(32)`) gives 43.
 MIN_API_KEY_LENGTH = 32
+
+
+def _configured_api_keys() -> List[Tuple[str, str]]:
+    """Every configured key with a label that is safe to log."""
+    keys = [("CATS_API_KEY", settings.cats_api_key)]
+    if settings.cats_api_key_prev:
+        keys.append(("CATS_API_KEY_PREV", settings.cats_api_key_prev))
+    keys.extend((f"CATS_API_KEYS (tenant {tenant})", key) for key, tenant in _key_tenant_map().items())
+    return keys
 
 
 def weak_api_keys(min_length: int = MIN_API_KEY_LENGTH) -> List[str]:
@@ -109,23 +119,29 @@ def weak_api_keys(min_length: int = MIN_API_KEY_LENGTH) -> List[str]:
     Returns labels such as ``"CATS_API_KEY"`` or ``"CATS_API_KEYS (tenant
     acme)"``, never the key itself, so the result is safe to log.
     """
-    weak = []
-    if len(settings.cats_api_key) < min_length:
-        weak.append("CATS_API_KEY")
-    if settings.cats_api_key_prev and len(settings.cats_api_key_prev) < min_length:
-        weak.append("CATS_API_KEY_PREV")
-    for key, tenant in _key_tenant_map().items():
-        if len(key) < min_length:
-            weak.append(f"CATS_API_KEYS (tenant {tenant})")
-    return weak
+    return [label for label, key in _configured_api_keys() if len(key) < min_length]
 
 
 def check_api_key_strength() -> None:
-    """Refuse to start in production with a short API key (threat model T7).
+    """Refuse to start in production with a short (threat model T7) or non-ASCII API key.
 
-    Outside ``ENVIRONMENT=production`` (the default) a short key only logs a
+    A non-ASCII key does not work reliably: headers are decoded as Latin-1 while
+    :func:`verify_api_key` compares UTF-8 bytes, so it matches only a client that
+    sends it Latin-1 encoded (the same key sent as UTF-8 is rejected), and never
+    if it has characters outside Latin-1.
+
+    Outside ``ENVIRONMENT=production`` (the default) such a key only logs a
     warning, so local development and the test suites keep their short keys.
     """
+    non_ascii = [label for label, key in _configured_api_keys() if not key.isascii()]
+    if non_ascii:
+        if settings.environment == "production":
+            raise RuntimeError(
+                f"Refusing to start: {', '.join(non_ascii)} with non-ASCII characters. "
+                'Generate a key with `python -c "import secrets; print(secrets.token_urlsafe(32))"`, '
+                "or set ENVIRONMENT=development for local use."
+            )
+        logger.warning("api_key_non_ascii", keys=non_ascii, env=settings.environment)
     weak = weak_api_keys()
     if not weak:
         return
@@ -141,7 +157,7 @@ def check_api_key_strength() -> None:
 def resolve_tenant(api_key: str) -> str:
     """Tenant bound to the API key server-side (never client-supplied)."""
     for key, tenant in _key_tenant_map().items():
-        if hmac.compare_digest(api_key, key):
+        if hmac.compare_digest(api_key.encode(), key.encode()):
             return tenant
     return "default"
 
@@ -152,12 +168,23 @@ def get_tenant(request: Request) -> str:
 
 
 class APIKeyBearer(HTTPBearer):
+    """Bearer API-key authentication with Redis rate limiting.
+
+    Valid keys are limited per key. Invalid keys are counted per client IP:
+    beyond the limit they get 429 instead of 401. This is not a lockout and does
+    not stop guessing: the key is verified first, so a correct key is accepted
+    even from an IP that is over the failed-attempt limit. Blocking the IP
+    before verification would also lock out legitimate clients behind the same
+    proxy or shared network. Requests with no Bearer credentials are rejected
+    by HTTPBearer and not counted.
+    """
+
     async def __call__(self, request: Request) -> str:  # type: ignore[override]
         cred: HTTPAuthorizationCredentials = await super().__call__(request)
         if not verify_api_key(cred.credentials):
-            # Failed attempts are rate-limited per client IP: the per-key
-            # limiter below only ever runs for valid keys, so without this an
-            # attacker would get unlimited guesses at the key space.
+            # Failed attempts are counted per client IP. Over the limit only
+            # the status changes (429, not 401); further guesses are still
+            # verified.
             if not await check_rate_limit("authfail:" + get_client_ip(request)):
                 raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")

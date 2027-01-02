@@ -18,7 +18,7 @@ CATS scores how *reliable a source's behaviour has been over time* — narrative
 $ COHERENCE_BACKEND=sbert cats score ansa.it --source-type news
 Source     https://ansa.it   (feed: https://ansa.it/rss.xml, 28 messages, 2026-09-20 → 2026-09-21)
 Score      62.87   band: medium_high
-Driver     silence (share 39.8%)
+Driver     silence (largest contribution, 39.8% of score)
 Signals    coherence 20.42 · volatility 7.41 · silence 0.0 · gaming 39.0 · domain_provenance 0.0
 Language   italian (1.0)      Evidence  28 ≥ 3 ✓
 Note       Ordinal score, not a probability. Cross-validate key claims. See docs/architecture.md.
@@ -58,16 +58,20 @@ truthfulness.
 ### The coherence backend matters
 
 `data/calibrated_weights.json` was calibrated with the **SBERT** coherence
-backend. On the default spaCy-NER backend `coherence` — ~0.40 of the weight for
-news sources — is close to inert (mean 1.7 / sd 5.3 against SBERT's 23.3 / 11.6),
-so a default install forfeits its contribution and lands nearer **≈0.62**
-concordance than the **0.750** the calibrated weights reach.
+backend. With these weights on the default spaCy-NER backend, `coherence` — ~0.40
+of the weight for news sources — is close to inert (mean 1.7 / sd 5.3 against
+SBERT's 23.3 / 11.6), so its contribution is forfeited and the ranking lands
+nearer **≈0.62** concordance than the **0.750** the calibrated weights reach.
 
-For the numbers quoted here:
+The calibrated weights are **not** loaded by default, and the pip package does
+not include the file: without `CATS_WEIGHTS_FILE` the static estimates are used,
+as in the example above. For the numbers quoted here, from the root of a clone of
+the repository:
 
 ```bash
 pip install -r requirements-sbert.txt   # pulls torch + transformers, ~2 GB
 export COHERENCE_BACKEND=sbert
+export CATS_WEIGHTS_FILE=data/calibrated_weights.json
 ```
 
 It falls back to NER when the model is unavailable. The result says so:
@@ -112,7 +116,7 @@ An OSINT analyst vetting a list of public source URLs before citing them in a re
 | **Coherence**  | Entity/argument consistency across messages | spaCy NER + Jaccard (or optional Sentence-BERT) similarity |
 | **Volatility** | Abrupt narrative tone changes               | TextBlob (or optional BERT) sentiment spike detection      |
 | **Silence**    | Anomalous temporal gaps in publishing       | Gap analysis vs. source-type thresholds                    |
-| **Gaming**     | Signs of algorithmic manipulation           | Repetition + TTR + burst + vocab diversity                 |
+| **Gaming**     | Signs of algorithmic manipulation           | Repetition + TTR + burst                                   |
 
 On top of the four behavioural signals, an asymmetric **domain-provenance penalty** lowers the score of impersonation/clone domains (rare/cheap TLDs, free-hosting subdomains, brand typo-squats) when a source URL is supplied. It only ever *lowers* a score, never rewards a clean domain — see [architecture](docs/architecture.md).
 
@@ -135,7 +139,7 @@ On top of the four behavioural signals, an asymmetric **domain-provenance penalt
 ## Honest limits
 
 * Default NLP accuracy is roughly 55–62% (spaCy NER + TextBlob); optional SBERT/BERT backends do better.
-* **The default install does not reproduce the calibrated numbers**: the shipped weights assume `COHERENCE_BACKEND=sbert`, and on the default NER backend `coherence` is close to inert (≈0.62 concordance instead of 0.750). See [the backend note](#the-coherence-backend-matters).
+* **The default install does not reproduce the calibrated numbers**: the shipped weights are not loaded unless `CATS_WEIGHTS_FILE` points at them, and they assume `COHERENCE_BACKEND=sbert`; with them on the default NER backend `coherence` is close to inert (≈0.62 concordance instead of 0.750). See [the backend note](#the-coherence-backend-matters).
 * Ranking still leans heavily on one signal (`silence`), with `coherence` as the main tie-breaker.
 * The default stack is Italian-optimised — other languages are detected and flagged, not blocked, but accuracy degrades.
 * Calibration is validated on a 56-source train / 53-source future-holdout split — informative, not large-scale.

@@ -40,10 +40,12 @@ catalogue (the `Fonti_OSINT` CSV) with a ratings file you supply, on normalised
 hostname:
 
 ```bash
+# --ratings: CSV (domain,rating) or JSON {host: rating}
+# --scale:   mbfc | admiralty | numeric | custom
 python -m cats.calibration.label_from_ratings \
     --sources Fonti_OSINT.csv \
-    --ratings mbfc.csv \           # CSV (domain,rating) or JSON {host: rating}
-    --scale mbfc \                 # mbfc | admiralty | numeric | custom
+    --ratings mbfc.csv \
+    --scale mbfc \
     --out labels.jsonl
 ```
 
@@ -292,13 +294,15 @@ labelled sources ──split──▶ train/ holdout
 ```bash
 make calibrate
 # or, with full control:
+# --metric: spearman or concordance
+# --seed:   for reproducible runs
 python -m cats.calibration \
     --dataset examples/calibration_sample.jsonl \
     --out calibrated_weights.json \
-    --metric spearman \        # or: concordance
+    --metric spearman \
     --generations 80 \
     --pop-size 60 \
-    --seed 7                    # for reproducible runs
+    --seed 7
 ```
 
 The run reports the baseline metric (current weights) versus the calibrated
@@ -374,10 +378,12 @@ are directly comparable.
 ```bash
 make eval                       # static (WP 4.1) weights on the sample dataset
 # or, with full control:
+# --weights: omit to use the static estimates
+# --json:    machine-readable output
 python -m cats.calibration.evaluate \
     --dataset examples/calibration_sample.jsonl \
-    --weights calibrated_weights.json \   # omit to use the static estimates
-    --json                                # machine-readable output
+    --weights calibrated_weights.json \
+    --json
 ```
 
 It reports Spearman, pairwise concordance, a per-(predicted-)band table
@@ -421,17 +427,18 @@ the figure the Phase D recalibration has to move. Both figures rest on 53
 sources; the perfect precision in particular is measured over 5 predictions
 and should be read as small-sample.
 
-**Before vs after calibration** is a one-command comparison and shows why
-calibration matters on this dataset:
+**Before vs after calibration** is a one-command comparison. On the sample
+dataset (12 rows; the calibrated weights are fitted on those same rows, so this
+is not a validation):
 
 ```text
 # static WP 4.1 weights
-Spearman           : -0.888      # anti-correlated!
-Band agreement     : 16.7% exact, 50.0% within 1 band
+Spearman           : +0.993
+Band agreement     : 50.0% exact, 100.0% within 1 band
 
 # calibrated weights (python -m cats.calibration ... --seed 7)
-Spearman           : +0.993
-Band agreement     : 33.3% exact, 100.0% within 1 band
+Spearman           : +1.000
+Band agreement     : 58.3% exact, 100.0% within 1 band
 ```
 
 > **Polarity note (changed in v1.3.0).** Since v1.3.0 `aggregate_score` inverts
@@ -452,13 +459,17 @@ also report how much it would move under resampling, and whether a candidate
 weight table beats another *on the same rows*:
 
 ```bash
+# --bootstrap-replicates: required, no default
+# --bootstrap-level:      required, no default; strictly between 0 and 1
+# --bootstrap-seed:       optional, default 0
+# --compare-weights:      a weights file or the literal `static`
 python -m cats.calibration.evaluate \
     --dataset holdout.jsonl \
     --weights candidate_weights.json \
-    --bootstrap-replicates N \        # required, no default
-    --bootstrap-level L \             # required, no default; strictly between 0 and 1
-    --bootstrap-seed S \              # optional, default 0
-    --compare-weights production_weights.json   # or the literal `static`
+    --bootstrap-replicates N \
+    --bootstrap-level L \
+    --bootstrap-seed S \
+    --compare-weights production_weights.json
 ```
 
 - **Method:** percentile bootstrap — dataset rows are resampled with
@@ -974,9 +985,10 @@ measured metrics are filled in; provenance and sign-off stay `TODO` (they need
 human/legal input — the generator never fabricates them).
 
 ```bash
+# --weights: omit to use the static estimates
 python -m cats.calibration.report \
     --dataset holdout.jsonl \
-    --weights calibrated_weights.json \   # omit to use the static estimates
+    --weights calibrated_weights.json \
     --out docs/eu_ai_act/accuracy_declaration.md
 ```
 
