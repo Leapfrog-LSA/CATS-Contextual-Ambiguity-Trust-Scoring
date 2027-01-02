@@ -9,6 +9,20 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Comparison of the analysts' Excel sheets**
+  (`python -m cats.calibration.analyst_sheets`). It reads one sheet per
+  analyst and writes a report in plain Italian: agreement between analysts
+  and, with `--scores`, agreement with the CATS bands and source order
+  (`pairwise_concordance` on the median judgement). Every measure states how
+  many judgements or sources it rests on.
+  - Invalid data (value outside the list, missing or repeated analyst code,
+    missing sheet, repeated or malformed site, score outside 0-100) stops the
+    command: all errors are listed with file and row, and no report is written.
+  - Incomplete or unusable judgements are excluded and listed with the reason;
+    sites without a CATS score are listed too.
+  - Validation-only: no score, band or weight changes, and nothing is read
+    from or written to `data/`. Needs the new optional extra `sheets`
+    (openpyxl); without it the command says so and the rest is unaffected.
 - **Disclosure note in the January 2027 protocol** (`docs/calibration.md`,
   *Sign-off*). It records the runs that scored live articles dated after
   2026-09-30: two on 24 December 2026, for about 78 of the 103 listed sources,

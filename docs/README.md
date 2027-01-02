@@ -46,6 +46,7 @@
 | [newsguard_criteria_comparison_2026-11.md](newsguard_criteria_comparison_2026-11.md) | NewsGuard's nine published criteria compared with CATS (no NewsGuard data, no scoring change): what is automatable, measured byline/category coverage on the registry feeds, phased plan, open questions for counsel |
 | [dataset_expansion_runbook.md](dataset_expansion_runbook.md) | Verified runbook to grow/maintain the labelled registry (with the labels.jsonl safety warning) |
 | [guida_coda_bassa.md](guida_coda_bassa.md) | Guida per il maintainer (in italiano): aggiungere fonti Low/Very Low scelte solo per rating con `cats.calibration.add_low_tail` |
+| [analyst_sheets.py](../cats/calibration/analyst_sheets.py) | Comparing the analysts' Excel sheets with each other and with CATS scores (`pip install "cats-scoring[sheets]"`): sheet layout, scores file, what blocks the run and what is only excluded, in the module docstring; the report is in Italian |
 
 ## Observatory
 
